@@ -6,6 +6,17 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## XP25 Aero visual style (phase 2, v0.2), 2026-11-24
+
+| Test | Recorded result |
+| --- | --- |
+| XP25-signed Luna and XP25 Aero with the key-patched SP3 `uxtheme.dll` (image-04 + FltMgr) | `CheckThemeSignature` 0 for both; Display Properties' enumeration lists both |
+| XP25 Aero v0.2 under KVM, 1 vCPU (`visual-up-02`) | Applies (0); Notepad, Control Panel, Start menu, Display Properties, maximize/restore/minimize, context menu, Explorer screenshots; Luna, Windows Classic and XP25 Aero again (0 each); normal turn-off |
+| v0.2 defects | Log Off / Turn Off icons black; toolbar dropdown parts black; Explorer task pane unchanged (Luna-like) |
+| Two vCPUs, TCG, standard user, legacy applications, full-screen games, performance | Not tested |
+
+[Record](xp25-aero-theme.md).
+
 ## Disposable Newbie desktops for Mise En Abyme, 2026-11-24
 
 | Test | Recorded result |

@@ -99,14 +99,17 @@ def apply_update(device, stage, manifest):
     return [f['guest_path'] for f in manifest['files']]
 
 
-def boot(run, memory=1024):
-    """Start the run's disk.qcow2 with the XP25 hardware profile, no network adapter, COM1 to serial.log."""
+def boot(run, memory=1024, cdrom=None):
+    """Start the run's disk.qcow2 with the XP25 hardware profile, no network adapter, COM1 to serial.log
+    and, optionally, a read-only CD (D:)."""
     command = ['qemu-system-i386', '-name', run.name, '-machine', 'pc-i440fx-8.2,kernel-irqchip=on', '-accel', 'kvm',
                '-cpu', 'qemu32', '-m', str(memory), '-smp', '1', '-nodefaults', '-nic', 'none', '-vga', 'std',
                '-usb', '-device', 'usb-tablet', '-display', 'none', '-monitor', 'none',
                '-qmp', 'unix:qmp.sock,server=on,wait=off', '-serial', 'file:serial.log', '-rtc', 'base=localtime',
                '-drive', 'file=disk.qcow2,format=qcow2,if=ide,index=0', '-boot', 'order=c', '-pidfile', 'qemu.pid',
                '-no-reboot', '-no-shutdown', '-S', '-daemonize']
+    if cdrom:
+        command[command.index('-boot'):command.index('-boot')] = ['-drive', 'file=%s,format=raw,readonly=on,if=ide,index=2,media=cdrom' % cdrom]
     (run / 'qemu-command.json').write_text(json.dumps(command, indent=2) + '\n')
     subprocess.run(command, cwd=run, check=True)
     os.chdir(run)
@@ -117,10 +120,10 @@ def boot(run, memory=1024):
 def markers(text):
     text = text.replace('\r', '')
     return {k: v for k, _, v in (line.strip().partition('=') for line in text.splitlines()
-                                 if line.startswith('XP25_NEWBIE_') or line.startswith('XP25_MERLIN_'))}
+                                 if line.startswith(('XP25_NEWBIE_', 'XP25_MERLIN_', 'XP25_AERO_')))}
 
 
-def setup_session(run, q, timeout):
+def setup_session(run, q, timeout, marker='XP25_NEWBIE_SETUP_DONE'):
     """Log XP25 (blank password) on once, let the Startup script run, then turn the guest off from the Start menu.
 
     The MSGINA dialog is up and idle when the Winlogon has logged its visible password field after the
@@ -158,7 +161,7 @@ def setup_session(run, q, timeout):
             lab.record({'logon_keys_sent': attempts})
             continue
         if next_ui is None and attempts and not idle and time.time() - sent_at > 20:
-            done = 'XP25_NEWBIE_SETUP_DONE' in text
+            done = marker in text
             if done or time.time() - sent_at > 240:
                 next_ui = time.time() + (30 if done else 0)
                 lab.record({'setup_done_marker': done})

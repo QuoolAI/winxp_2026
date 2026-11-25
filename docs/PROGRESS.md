@@ -2,6 +2,23 @@
 
 ## Current checkpoint
 
+2026-11-24, XP25 Aero (branch `xp25-aero`), phases 1 and 2 begun.
+* **Phase 1, the theme architecture.** XP's `uxtheme.dll` loads only visual styles signed with the one key built
+  into it.
+  * The reference tree holds Microsoft's matching private key. XP25 does not use it.
+  * A source-built `uxtheme.dll` cannot replace the SP3 one: the SP3 Themes service and Display Properties import
+    ordinals 65 and 66 from it.
+  * The user chose an XP25 trust key. The installed SP3 `uxtheme.dll` gets XP25's public key (a 148-byte data
+    change, checked), and Luna is re-signed with XP25's key (content identical).
+* **Phase 2, XP25 Aero.** Generated art and `.ini` files; `packthem` built from the reference source in the build
+  VM; signed on the host; installed in a disposable engineering image.
+  * Run `visual-up-02` (KVM 1 vCPU) passes: dark glass captions, Vista-style caption buttons, dark taskbar and
+    Start menu, listed in Display Properties.
+  * Switching to Luna and Classic and back works; the guest turns off normally.
+  * Gaps and failed runs (4) are listed in the record.
+
+[Record](xp25-aero-theme.md).
+
 2026-11-24, one XP25 VM, disposable Newbie desktops in Mise En Abyme, cleanup.
 * **FltMgr update applied.** The user applied it on XP25-Winlogon-Fix through MerlinAI (`apply_healthy` 17:14:18Z).
 * **VMs.** XP25-Winlogon-Fix is the only XP25 virt-manager VM. `XP25-AI`, `XP25-MerlinAI-Demo` and
