@@ -210,3 +210,13 @@ run from a Startup fixture by `vm/security_lab.py`
   - It records a WMF, then plays it and its EMF conversion into a bitmap.
   Exit 0 when the cursors and metafiles work and no GDI section handle is held.
   ([record](../../docs/source-built-component-assessment.md))
+* `aero` (kernel32, user32, advapi32): checks visual-style signatures, enumerates styles,
+  selects an XP25-signed style or Classic, and reads the current user's theme selection.
+  `perf N` accepts 1–10000 iterations, synchronously repaints a native frame and alternates
+  window sizes, and reports mean microseconds per operation with `QueryPerformanceCounter`.
+  `mem` reports system commit and available physical KiB (`GlobalMemoryStatus`), not the
+  theme process's private allocation. `identity` reports the user name and actual effective
+  token membership in Administrators. The visual harness requires complete timing and
+  theme-selection records, not just a successful API return. Measurements are short guest
+  observations under the recorded host load, not application/game benchmarks.
+  ([record](../../docs/xp25-aero-theme.md))

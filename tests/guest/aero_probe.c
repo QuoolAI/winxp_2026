@@ -6,6 +6,9 @@
                                               XP25_AERO_ENUM <file>|<display name>, then XP25_AERO_ENUM_COUNT=<n>
      aero_probe apply <path> <color> <size>   SetSystemVisualStyle (SP3 #65, four arguments, ret 0x10)
      aero_probe classic                       ApplyTheme(NULL, 0, NULL) (#4): Windows Classic
+     aero_probe perf <n>                      n frame repaints and n frame-changing resizes: XP25_AERO_PERF=frame_us:<avg> resize_us:<avg>
+     aero_probe mem                           XP25_AERO_MEM=commit_kb:<used> avail_phys_kb:<n>
+     aero_probe identity                      XP25_AERO_IDENTITY=admin|<user> or standard|<user> (token membership)
      aero_probe current                       the user's theme (ThemeManager): XP25_AERO_CURRENT=<active|inactive>|<file>|<color>|<size>
 
    uxtheme.dll is loaded at run time; private functions are taken by ordinal (their prototypes are in
@@ -85,12 +88,104 @@ static int split(LPWSTR s, LPWSTR *argv, int max)
 
 static int enum_count;
 
+/* Microseconds between two counter values, without 64-bit division (no C runtime here). */
+static unsigned long elapsed_us(LONGLONG ticks, LONGLONG freq)
+{
+    while (freq > 0x100000 || ticks > 0x7fffffff) {
+        freq >>= 1;
+        ticks >>= 1;
+    }
+    return (unsigned long)MulDiv((int)ticks, 1000000, (int)freq);
+}
+
+static LRESULT CALLBACK perf_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+/* Average cost of the non-client rendering path: n forced frame repaints (RDW_FRAME|RDW_UPDATENOW,
+   painted synchronously on this thread) and n frame-changing resizes, timed with the performance counter. */
+static HRESULT perf(int n)
+{
+    static WNDCLASSW wc;
+    HWND hwnd;
+    LARGE_INTEGER f, t0, t1, t2;
+    MSG msg;
+    int i;
+    char line[200];
+    wc.lpfnWndProc = perf_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"XP25AeroPerf";
+    RegisterClassW(&wc);
+    hwnd = CreateWindowExW(0, wc.lpszClassName, L"XP25 Aero performance probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                           40, 40, 420, 300, NULL, NULL, wc.hInstance, NULL);
+    if (!hwnd) {
+        emit("XP25_AERO_PERF=no_window");
+        return E_FAIL;
+    }
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    if (!QueryPerformanceFrequency(&f) || f.QuadPart <= 0) {
+        emit("XP25_AERO_PERF=no_counter");
+        DestroyWindow(hwnd);
+        return E_FAIL;
+    }
+    QueryPerformanceCounter(&t0);
+    for (i = 0; i < n; i++)
+        RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+    QueryPerformanceCounter(&t1);
+    for (i = 0; i < n; i++) {
+        SetWindowPos(hwnd, NULL, 0, 0, 420 + (i & 1) * 40, 300 + (i & 1) * 30,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        UpdateWindow(hwnd);
+    }
+    QueryPerformanceCounter(&t2);
+    wsprintfA(line, "XP25_AERO_PERF=frame_us:%lu resize_us:%lu n:%d",
+              elapsed_us(t1.QuadPart - t0.QuadPart, f.QuadPart) / (unsigned long)n,
+              elapsed_us(t2.QuadPart - t1.QuadPart, f.QuadPart) / (unsigned long)n, n);
+    emit(line);
+    DestroyWindow(hwnd);
+    return S_OK;
+}
+
+static void mem(void)
+{
+    MEMORYSTATUS ms;
+    char line[200];
+    ms.dwLength = sizeof(ms);
+    GlobalMemoryStatus(&ms);
+    wsprintfA(line, "XP25_AERO_MEM=commit_kb:%lu avail_phys_kb:%lu",
+              (unsigned long)((ms.dwTotalPageFile - ms.dwAvailPageFile) / 1024), (unsigned long)(ms.dwAvailPhys / 1024));
+    emit(line);
+}
+
 static BOOL CALLBACK on_theme(int type, LPCWSTR name, LPCWSTR display, LPCWSTR tooltip, int index, LPARAM lparam)
 {
     (void)type; (void)tooltip; (void)index; (void)lparam;
     emitw("XP25_AERO_ENUM ", name, display ? display : L"", NULL);
     enum_count++;
     return TRUE;
+}
+
+static HRESULT identity(void)
+{
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+    PSID admins;
+    BOOL member = FALSE;
+    WCHAR name[256];
+    DWORD count = 256;
+    if (!GetUserNameW(name, &count) ||
+        !AllocateAndInitializeSid(&authority, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                  DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &admins))
+        return E_FAIL;
+    if (!CheckTokenMembership(NULL, admins, &member)) {
+        FreeSid(admins);
+        return E_FAIL;
+    }
+    FreeSid(admins);
+    emitw(member ? "XP25_AERO_IDENTITY=admin|" : "XP25_AERO_IDENTITY=standard|", name, NULL, NULL);
+    return S_OK;
 }
 
 void WINAPI ProbeMain(void)
@@ -146,6 +241,17 @@ void WINAPI ProbeMain(void)
         } else {
             emit_hr("XP25_AERO_CURRENT", hr, NULL);
         }
+    } else if (argc >= 3 && !lstrcmpiW(argv[1], L"perf")) {
+        int n = 0;
+        LPCWSTR s = argv[2];
+        while (*s >= L'0' && *s <= L'9' && n <= 10000) n = n * 10 + (*s++ - L'0');
+        if (*s || n < 1 || n > 10000) emit("XP25_AERO_PERF=invalid_count");
+        else hr = perf(n);
+    } else if (argc >= 2 && !lstrcmpiW(argv[1], L"mem")) {
+        mem();
+        hr = S_OK;
+    } else if (argc >= 2 && !lstrcmpiW(argv[1], L"identity")) {
+        hr = identity();
     } else {
         emit("XP25_AERO_PROBE=usage");
     }

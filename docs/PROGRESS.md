@@ -2,6 +2,20 @@
 
 ## Current checkpoint
 
+2026-11-25 host / 2026-11-26 UTC, XP25 Aero v0.3 opaque desktop milestone (branch `xp25-aero`).
+* Recovered Claude's last pack with exact input provenance. A fresh guest rejected it with
+  `0x900700b7`: the Header child preceded its parent. Fixed the order; native pack/parse passes.
+* Completed the new Start-menu icons, toolbar dropdown/control artwork and rendering/memory probes.
+  Tightened runtime gates, MP kernel/HAL staging, failure preservation and theme-state validation.
+* KVM UP full desktop/switching/removal: 19 checks pass. KVM MP, TCG, and an actual standard-user
+  session: 16 smoke checks each pass, with a separately verified non-admin token. All shut down normally.
+  Offline removal leaves Luna/uxtheme unchanged and all Aero payload files absent. 17 host tests pass.
+* Pinball's full-screen request blue-screens `win32k.sys` (STOP 0xD3) under both Aero and a Luna-only
+  control. Three new failed guest runs are frozen. Full-screen compatibility remains failed;
+  Glass is deferred, with native layered-window limitations recorded. No DWM/composition claim.
+* Install CD: `.work/aero-resume-20261125/cd-06/aero-install.iso`; exact commands, hashes, screenshots,
+  metrics and limitations: [record](xp25-aero-theme.md). Source/ and production VMs are unchanged; no push.
+
 2026-11-24, XP25 Aero (branch `xp25-aero`), phases 1 and 2 begun.
 * **Phase 1, the theme architecture.** XP's `uxtheme.dll` loads only visual styles signed with the one key built
   into it.

@@ -9,8 +9,19 @@ set "SRC=%~dp0"
 set "T=%SystemRoot%\Resources\Themes"
 "%SRC%aero_probe.exe" current
 "%SRC%aero_probe.exe" apply "%T%\Luna\luna.msstyles" NormalColor NormalSize
+if not "%ERRORLEVEL%"=="0" (
+  echo XP25_AERO_REMOVE=restore_failed > COM1
+  exit /b 1
+)
 if exist "%T%\XP25Aero\XP25Aero.msstyles" del /f "%T%\XP25Aero\XP25Aero.msstyles"
 if exist "%T%\XP25Aero" rmdir "%T%\XP25Aero"
 if exist "%T%\XP25 Aero.theme" del /f "%T%\XP25 Aero.theme"
 if exist "%SystemRoot%\Web\Wallpaper\XP25 Aero.bmp" del /f "%SystemRoot%\Web\Wallpaper\XP25 Aero.bmp"
-if exist "%T%\XP25Aero" (echo XP25_AERO_REMOVE=1 > COM1) else (echo XP25_AERO_REMOVE=0 > COM1)
+if exist "%T%\XP25Aero" goto failed
+if exist "%T%\XP25 Aero.theme" goto failed
+if exist "%SystemRoot%\Web\Wallpaper\XP25 Aero.bmp" goto failed
+echo XP25_AERO_REMOVE=0 > COM1
+exit /b 0
+:failed
+echo XP25_AERO_REMOVE=1 > COM1
+exit /b 1

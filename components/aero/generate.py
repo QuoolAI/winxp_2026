@@ -570,6 +570,110 @@ def start_toolbar_button():
     return stack(out)
 
 
+def logoff_icons(hot=False):
+    """StartPanel.LogoffButtons: three 24x24 icons side by side (Eject, Log Off, Turn Off;
+    explorer/desktop2/logoff.cpp), alpha preserved."""
+    n = 24
+    out = Image.new('RGBA', (3 * n, n), (0, 0, 0, 0))
+    looks = (((150, 190, 240), (40, 90, 170)), ((120, 180, 250), (30, 80, 170)), ((250, 140, 110), (190, 40, 20)))
+    for i, (top, low) in enumerate(looks):
+        if hot:
+            top, low = lerp(top, (255, 255, 255), 0.3), lerp(low, (255, 255, 255), 0.15)
+        body = vgrad(n - 2, n - 2, [(0, top), (0.5, lerp(top, low, 0.5)), (1, low)])
+        r = (n - 2) // 2 if i == 2 else 5
+        body = clip(body, rounded_mask(n - 2, n - 2, r))
+        body = over(body, gloss(n - 2, n - 2, 120, 10, 0.48))
+        body = over(body, outline(n - 2, n - 2, r, (20, 30, 50, 200)))
+        s = SS
+        big = Image.new('RGBA', ((n - 2) * s, (n - 2) * s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        c = (n - 2) * s / 2
+        u = (n - 2) * s / 22
+        white = (255, 255, 255, 255)
+        if i == 0:                                   # eject: triangle over a bar
+            d.polygon([(c, c - 6 * u), (c - 6 * u, c + 1 * u), (c + 6 * u, c + 1 * u)], fill=white)
+            d.rectangle([(c - 6 * u, c + 3 * u), (c + 6 * u, c + 5.5 * u)], fill=white)
+        elif i == 1:                                 # log off: a padlock
+            d.rounded_rectangle([(c - 5.5 * u, c - 0.5 * u), (c + 5.5 * u, c + 7 * u)], radius=1.5 * u, fill=white)
+            d.arc([(c - 4 * u, c - 8 * u), (c + 4 * u, c + 2 * u)], 180, 360, fill=white, width=int(2 * u))
+            d.line([(c - 4 * u + u, c - 3 * u), (c - 4 * u + u, c)], fill=white, width=int(2 * u))
+            d.line([(c + 4 * u - u, c - 3 * u), (c + 4 * u - u, c)], fill=white, width=int(2 * u))
+        else:                                        # turn off: the power symbol
+            d.arc([(c - 6 * u, c - 6 * u), (c + 6 * u, c + 6 * u)], 300, 240, fill=white, width=int(2.2 * u))
+            d.line([(c, c - 8 * u), (c, c - 0.5 * u)], fill=white, width=int(2.2 * u))
+        body = over(body, big.resize((n - 2, n - 2), Image.Resampling.LANCZOS))
+        out.alpha_composite(body, (i * n + 1, 1))
+    return out
+
+
+def combo_button():
+    """ComboBox.DropDownButton background, 4 states."""
+    return stack([scroll_face(17, 20, i) for i in range(4)])
+
+
+def arrow_glyphs(kind, n_states, w=17, h=17, colors=((77, 97, 133), (32, 80, 140), (20, 60, 110), (180, 180, 180))):
+    return stack([glyph(w, h, kind, colors[min(i, len(colors) - 1)], None) for i in range(n_states)])
+
+
+def header_item():
+    """Header.HeaderItem: normal, hot, pressed; white with a soft gradient and a right divider."""
+    w, h = 20, 24
+    out = []
+    for top, low in (((255, 255, 255), (241, 242, 244)), ((236, 247, 253), (213, 238, 252)), ((206, 233, 249), (180, 220, 244))):
+        im = vgrad(w, h, [(0, top), (1, low)])
+        d = ImageDraw.Draw(im)
+        d.line([(w - 1, 3), (w - 1, h - 4)], fill=(213, 213, 213, 255))
+        d.line([(0, h - 1), (w - 1, h - 1)], fill=(213, 213, 213, 255))
+        out.append(im)
+    return stack(out)
+
+
+def tree_glyph():
+    """TreeView.Glyph: closed (hollow right-pointing triangle), opened (filled, pointing down-right)."""
+    n = 16
+    out = []
+    for opened in (False, True):
+        s = SS
+        big = Image.new('RGBA', (n * s, n * s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(big)
+        c = n * s / 2
+        u = s
+        if opened:
+            d.polygon([(c + 3.5 * u, c - 3.5 * u), (c + 3.5 * u, c + 3 * u), (c - 3 * u, c + 3 * u)], fill=(38, 38, 38, 255))
+        else:
+            d.polygon([(c - 2 * u, c - 4.5 * u), (c + 3 * u, c), (c - 2 * u, c + 4.5 * u)], outline=(140, 140, 140, 255),
+                      fill=(255, 255, 255, 255))
+        out.append(big.resize((n, n), Image.Resampling.LANCZOS))
+    return stack(out)
+
+
+def trackbar_thumb(direction):
+    """Trackbar thumbs: normal, hot, pressed, focused, disabled; a glossy blue capsule (pointing down when 'down')."""
+    w, h = 11, 19
+    out = []
+    for i in range(5):
+        top, low = [((214, 236, 250), (120, 180, 230)), ((234, 246, 253), (150, 205, 245)), ((180, 215, 240), (80, 140, 200)),
+                    ((214, 236, 250), (120, 180, 230)), ((240, 240, 240), (210, 210, 210))][i]
+        body = vgrad(w, h, [(0, top), (1, low)])
+        if direction == 'down':
+            m = Image.new('L', (w, h), 0)
+            ImageDraw.Draw(m).polygon([(0, 0), (w - 1, 0), (w - 1, h - 6), (w // 2, h - 1), (0, h - 6)], fill=255)
+            body = clip(body, m)
+            ol = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+            ImageDraw.Draw(ol).line([(0, 0), (w - 1, 0), (w - 1, h - 6), (w // 2, h - 1), (0, h - 6), (0, 0)],
+                                    fill=(60, 110, 160, 255) if i != 4 else (160, 160, 160, 255))
+            body = over(body, ol)
+        else:
+            body = clip(body, rounded_mask(w, h, 3))
+            body = over(body, outline(w, h, 3, (60, 110, 160) if i != 4 else (160, 160, 160)))
+        out.append(body)
+    return stack(out)
+
+
+def status_background():
+    return vgrad(16, 22, [(0, (241, 243, 247)), (1, (224, 228, 235))])
+
+
 def separator(horizontal=True, color=(210, 216, 226)):
     if horizontal:
         im = Image.new('RGBA', (16, 3), (0, 0, 0, 0))
@@ -1021,13 +1125,13 @@ BorderSize = 1
 
 [ComboBox.DropDownButton]
 BgType = ImageFile
-ImageFile = {S}ScrollArrows.bmp
-ImageCount = 16
+ImageFile = {S}ComboButton.bmp
+ImageCount = 4
 ImageLayout = vertical
 SizingType = stretch
 SizingMargins = 4, 4, 4, 4
 GlyphType = ImageGlyph
-GlyphImageFile = {S}ScrollArrowGlyphs.bmp
+GlyphImageFile = {S}ComboGlyph.bmp
 
 [ListBox]
 BgType = BorderFill
@@ -1144,6 +1248,139 @@ ImageLayout = vertical
 SizingType = stretch
 SizingMargins = 4, 4, 4, 4
 ContentMargins = 3, 3, 3, 3
+
+[Toolbar.SplitButtonDropdown]
+BgType = ImageFile
+ImageFile = {S}ToolbarButton.bmp
+ImageCount = 6
+ImageLayout = vertical
+SizingType = stretch
+SizingMargins = 4, 4, 4, 4
+GlyphType = ImageGlyph
+GlyphImageFile = {S}ToolbarDropGlyph.bmp
+
+;--------- Header, tree view, spin, trackbar, status -------------------------
+[Header]
+BgType = ImageFile
+ImageFile = {S}HeaderItem.bmp
+ImageCount = 3
+ImageLayout = vertical
+SizingType = stretch
+SizingMargins = 2, 3, 2, 2
+
+[Header.HeaderItem]
+BgType = ImageFile
+ImageFile = {S}HeaderItem.bmp
+ImageCount = 3
+ImageLayout = vertical
+SizingType = stretch
+SizingMargins = 2, 3, 2, 2
+ContentMargins = 4, 4, 2, 2
+TextColor = 76 96 122
+
+[TreeView.Glyph]
+BgType = ImageFile
+ImageFile = {S}TreeGlyph.bmp
+ImageCount = 2
+ImageLayout = vertical
+SizingType = TrueSize
+
+[Spin.Up]
+BgType = ImageFile
+ImageFile = {S}SpinButton.bmp
+ImageCount = 4
+ImageLayout = vertical
+SizingType = stretch
+SizingMargins = 3, 3, 3, 3
+GlyphType = ImageGlyph
+GlyphImageFile = {S}SpinUpGlyph.bmp
+
+[Spin.Down]
+BgType = ImageFile
+ImageFile = {S}SpinButton.bmp
+ImageCount = 4
+ImageLayout = vertical
+SizingType = stretch
+SizingMargins = 3, 3, 3, 3
+GlyphType = ImageGlyph
+GlyphImageFile = {S}SpinDownGlyph.bmp
+
+[Spin.UpHorz]
+BgType = ImageFile
+ImageFile = {S}SpinButton.bmp
+ImageCount = 4
+ImageLayout = vertical
+SizingType = stretch
+SizingMargins = 3, 3, 3, 3
+GlyphType = ImageGlyph
+GlyphImageFile = {S}SpinRightGlyph.bmp
+
+[Spin.DownHorz]
+BgType = ImageFile
+ImageFile = {S}SpinButton.bmp
+ImageCount = 4
+ImageLayout = vertical
+SizingType = stretch
+SizingMargins = 3, 3, 3, 3
+GlyphType = ImageGlyph
+GlyphImageFile = {S}SpinLeftGlyph.bmp
+
+[TrackBar.Track]
+BgType = BorderFill
+BorderColor = 176 176 176
+FillColor = 231 234 234
+BorderSize = 1
+
+[TrackBar.TrackVert]
+BgType = BorderFill
+BorderColor = 176 176 176
+FillColor = 231 234 234
+BorderSize = 1
+
+[TrackBar.Thumb]
+BgType = ImageFile
+ImageFile = {S}TrackThumb.bmp
+ImageCount = 5
+ImageLayout = vertical
+SizingType = TrueSize
+
+[TrackBar.ThumbBottom]
+BgType = ImageFile
+ImageFile = {S}TrackThumbDown.bmp
+ImageCount = 5
+ImageLayout = vertical
+SizingType = TrueSize
+
+[TrackBar.ThumbVert]
+BgType = ImageFile
+ImageFile = {S}TrackThumb.bmp
+ImageCount = 5
+ImageLayout = vertical
+SizingType = TrueSize
+
+[TrackBar.Tics]
+BgType = BorderFill
+FillColor = 160 160 160
+BorderSize = 0
+
+[TrackBar.TicsVert]
+BgType = BorderFill
+FillColor = 160 160 160
+BorderSize = 0
+
+[Status]
+BgType = ImageFile
+ImageFile = {S}StatusBackground.bmp
+ImageCount = 1
+SizingType = stretch
+SizingMargins = 0, 0, 2, 2
+TextColor = 0 0 0
+
+[Status.Gripper]
+BgType = ImageFile
+ImageFile = {S}ScrollGrip.bmp
+ImageCount = 1
+SizingType = TrueSize
 
 [Rebar]
 BgType = ImageFile
@@ -1385,13 +1622,18 @@ DefaultPaneSize = 0, 0, 380, 40
 TextColor = 255 255 255
 HotTracking = 255 255 255
 
+; three 24x24 icons side by side: Eject, Log Off, Turn Off (explorer/desktop2/logoff.cpp)
 [StartPanel.LogoffButtons]
 BgType = ImageFile
-ImageFile = {S}StartLogoffButtons.bmp
-ImageCount = 3
-ImageLayout = vertical
-SizingType = stretch
-SizingMargins = 4, 4, 4, 4
+ImageFile = {S}LogoffButtons.bmp
+ImageCount = 1
+SizingType = TrueSize
+
+[StartPanel.LogoffButtons(hot)]
+BgType = ImageFile
+ImageFile = {S}LogoffButtonsHot.bmp
+ImageCount = 1
+SizingType = TrueSize
 
 [StartMenu::Toolbar]
 TextColor = 255 255 255
@@ -1527,7 +1769,21 @@ def generate(out):
         'StartProgList': start_prog_list(),
         'StartPlaces': start_places(),
         'StartLogoff': start_logoff(),
-        'StartLogoffButtons': start_logoff_buttons(),
+        'LogoffButtons': logoff_icons(),
+        'LogoffButtonsHot': logoff_icons(hot=True),
+        'ComboButton': combo_button(),
+        'ComboGlyph': arrow_glyphs('down', 4, 17, 20),
+        'ToolbarDropGlyph': arrow_glyphs('down', 6, 12, 22, ((60, 60, 60),)),
+        'HeaderItem': header_item(),
+        'TreeGlyph': tree_glyph(),
+        'SpinButton': stack([scroll_face(15, 11, i) for i in range(4)]),
+        'SpinUpGlyph': arrow_glyphs('up', 4, 15, 11),
+        'SpinDownGlyph': arrow_glyphs('down', 4, 15, 11),
+        'SpinRightGlyph': arrow_glyphs('right', 4, 15, 11),
+        'SpinLeftGlyph': arrow_glyphs('left', 4, 15, 11),
+        'TrackThumb': trackbar_thumb('plain'),
+        'TrackThumbDown': trackbar_thumb('down'),
+        'StatusBackground': status_background(),
         'StartMoreArrow': start_more_arrow()[0],
         'StartMoreArrowHot': start_more_arrow()[1],
         'StartToolbarButton': start_toolbar_button(),

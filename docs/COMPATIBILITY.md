@@ -6,6 +6,26 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## XP25 Aero v0.3 opaque desktop, 2026-11-25 host / 2026-11-26 UTC
+
+| Check | Recorded result |
+| --- | --- |
+| Native style pack/parse (`aero-pack-06`); 17 focused host tests | Pass. Corrected the Header parent/child ordering that packthem parsing alone misses |
+| KVM UP (`visual-up-05`) | 19 desktop, selected-theme, measurement, restoration, removal and normal-shutdown gates pass. Original result plus REG_EXPAND_SZ path-comparison correction retained |
+| KVM 2 vCPUs (`visual-mp-01`) | Correct MP kernel/HAL installed and read back; 16 theme/measurement/shutdown smoke gates pass |
+| TCG 1 vCPU (`visual-tcg-01`) | 16 theme/measurement/shutdown smoke gates pass |
+| Standard user (`visual-standard-01`) | `AeroTest` non-admin token confirmed after restart; native API theme selection, restoration, measurements and normal shutdown pass (16 gates) |
+| Removal (`removal-offline`) | All three Aero payload files absent; Luna and uxtheme.dll hashes unchanged |
+| Paint and Solitaire (`visual-up-04`) | Windowed launch and drawing observed; no sustained-use claim |
+| Pinball full screen (`visual-up-04`, `pinball-luna-control-01`) | **Failed**: identical win32k.sys STOP 0xD3 and parameters under Aero and under Luna without v0.3 installation/application. No full-screen game support claim |
+| Glass/composition; other hardware/drivers/DPI; sustained stability | Not implemented / not tested. Explorer task pane still uses its existing shell style; not every control/orientation is covered |
+
+The full desktop/UI/application/removal scenario was run under KVM UP; the MP/TCG/standard-user
+scenarios are shorter smoke checks, not full repeats. The signed v0.3 style is `6ca7660c…b97b5717`;
+all use frozen input image `7166cc60…2af91fb`, and the corrected install CD is `a7697748…08beb67`.
+Complete hashes, metrics, failed candidates, screenshots and reproduction commands are in the
+[record](xp25-aero-theme.md). Source/ and production VMs are unchanged.
+
 ## XP25 Aero visual style (phase 2, v0.2), 2026-11-24
 
 | Test | Recorded result |
@@ -1051,6 +1071,8 @@ family does not imply all releases or architectures are feasible.
 | Supplied Explorer/Luna | Installed from supplied SP3 ISO | Desktop and shell observed | Basic 640×480 desktop and CD browsing observed | Several sessions; no sustained stability test |
 | Control Panel | Present in installed guest | Not tested | Not tested | Not tested |
 | Supplied Notepad | Installed from SP3 ISO | Observed | Edit/save/reopen roundtrip; extracted text matches | One short check |
+| Supplied Paint and Solitaire | Present in the engineering baseline | Windowed launch/drawing under Aero v0.3 observed | Screenshots in `visual-up-04` | No sustained use test |
+| Supplied 3D Pinball | Present in the engineering baseline | Windowed drawing observed | Full-screen F4 causes win32k.sys STOP 0xD3 under both Aero v0.3 and Luna | Failed in both recorded UP guests; no full-screen support claim |
 | XP-era DirectDraw/Direct3D games | Not tested | Not tested | Not tested | Not tested |
 | Legacy Win32 installers/applications | Not tested | Not tested | Not tested | Not tested |
 | Python 3 | Not tested | Not tested | Not tested | Not tested |

@@ -129,6 +129,22 @@ class StyleSourceTests(unittest.TestCase):
         for part in ('CloseButton', 'MaxButton', 'MinButton', 'RestoreButton', 'HelpButton'):
             self.assertEqual(self.sections['Window.' + part]['imagecount'], '8', part)
 
+    def test_explicit_parents_precede_children(self):
+        """XP synthesizes missing parents and then rejects a later explicit parent as a duplicate.
+
+        packthem -p does not exercise CThemeLoader::AddIndex, so parsing alone misses this.
+        """
+        names = list(self.sections)
+        folded = {name.lower(): i for i, name in enumerate(names)}
+        for i, name in enumerate(names):
+            base = name.split('(', 1)[0]
+            parents = [base] if base != name else []
+            if '.' in base:
+                parents.append(base.rsplit('.', 1)[0])
+            for parent in parents:
+                if parent.lower() in folded:
+                    self.assertLess(folded[parent.lower()], i, name)
+
     def test_themes_ini_maps_the_class_file(self):
         text = (self.root / 'themes.ini').read_bytes().decode('ascii')
         self.assertIn('FileName = Aero\\Aero.ini', text)
@@ -146,6 +162,49 @@ class StyleSourceTests(unittest.TestCase):
                 next(p for p in (self.root / 'Aero').iterdir() if p.name.lower() == name).read_bytes()
             theirs = (ROOT / 'Source/XPSP1/NT/shell/themes/themedir/luna/blue' / name).read_bytes()
             self.assertNotEqual(ours_bytes, theirs, name)
+
+
+class VisualRunGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, str(ROOT / 'vm'))
+        cls.visual = load('aero_visual', 'vm/aero_visual.py')
+
+    def passing(self):
+        result = {k: '0x00000000' for k in ('apply_aero', 'apply_luna', 'classic', 'apply_aero_again')}
+        result.update(current_aero='active|' + self.visual.STYLE + '|Aero|NormalSize',
+                      current_final='active|' + self.visual.STYLE + '|Aero|NormalSize',
+                      current_luna='active|' + self.visual.LUNA + '|NormalColor|NormalSize',
+                      current_classic='inactive|||',
+                      normal_shutdown=True, installed_from_cd=True)
+        for style in ('aero', 'luna', 'classic'):
+            result['perf_' + style] = 'frame_us:240 resize_us:701 n:200'
+            result['mem_' + style] = 'commit_kb:123456 avail_phys_kb:500000'
+        return result
+
+    def test_complete_runtime_record_passes(self):
+        self.assertTrue(all(self.visual.result_checks(self.passing()).values()))
+
+    def test_expandable_systemroot_theme_path(self):
+        result = self.passing()
+        for key in ('current_aero', 'current_final', 'current_luna'):
+            result[key] = result[key].replace(r'C:\WINDOWS', '%SystemRoot%')
+        self.assertTrue(all(self.visual.result_checks(result).values()))
+
+    def test_missing_or_failed_measurements_fail(self):
+        for value in (None, 'no_window', 'no_counter', 'frame_us:0 resize_us:2 n:200',
+                      'frame_us:12 resize_us:24 n:100'):
+            result = self.passing()
+            result['perf_aero'] = value
+            self.assertFalse(self.visual.result_checks(result)['perf_aero'], value)
+
+    def test_wrong_theme_and_missing_shutdown_fail(self):
+        result = self.passing()
+        result.update(current_final='inactive|||', normal_shutdown=False, installed_from_cd=False)
+        checks = self.visual.result_checks(result)
+        for key in ('current_final', 'normal_shutdown', 'installed_from_cd'):
+            self.assertFalse(checks[key], key)
 
 
 if __name__ == '__main__':
