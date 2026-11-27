@@ -6,6 +6,19 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## XP25 Aero `.theme` loading, 2026-11-26 host / 2026-11-27 UTC
+
+| Check | Recorded result |
+| --- | --- |
+| Old vs corrected theme, same installed style/wallpaper | Old file gives native missing-file dialog; corrected file loads. Missing standard desktop icon values caused the native CPL to abort |
+| Disposable NT 5.1 x86 KVM UP, standard VGA | Real Themes tab: Windows XP → XP25 Aero, Windows Classic → XP25 Aero and direct file opening pass; normal shutdown and offline readback pass |
+| Registered `XP25-Winlogon-Fix` | Original manifest backed up; live replacement compared byte for byte with host-hashed CD; direct loading and Windows XP → Aero pass. VM remains running; user's original CD restored |
+| Host regression | 18 tests pass, including the complete native desktop-icon reference contract |
+| Automatic Aero appearance at subsequent login/reboot | Separate prior limitation; not established by this repair |
+
+Only the `.theme` manifest changes; style `6ca7660c…b97b5717` and VGA `08e425c7…ef38c71`
+remain unchanged. [Full repair record](aero-theme-loading.md).
+
 ## Pinball palette repair, 2026-11-26 host / 2026-11-27 UTC
 
 | Check | Recorded result |
@@ -18,7 +31,7 @@ and hardware support must cite an image hash, exact version, environment and log
 | KVM UP (`fixed-up-02`) | Three F4 full-screen/windowed cycles per theme (Luna and Aero); native 640×480×8 mode plus full-screen Pinball geometry; gameplay screenshots; 32 bpp restoration; closed game/observer and genuine shutdown. Both cached/active driver hashes verified offline |
 | MP/TCG (`fixed-mp-tcg-01`) | Boot/installer/observer run, then current-theme query timeout before game launch. No full-screen verdict; failed evidence retained |
 | `XP25-Winlogon-Fix` (same UUID, KVM UP, standard VGA) | New child of its own preserved disk; six native mode transitions (three per theme), full-screen screenshots and desktop restoration to 800×600×32; game/observer close and libvirt guest-requested shutdown pass. Patched files read back; kernel/win32k/framebuf/game unchanged. Another full-screen/windowed cycle after reboot, shutdown and cache readback pass |
-| Aero selection after reboot / `.theme` association | Registry reports Aero but post-reboot windows render with Luna; direct `.theme` loading gives a missing-file error. Selecting XP25 Aero through Appearance works. Automatic appearance persistence and standalone theme loading remain unresolved; independent of the Pinball repair |
+| Aero selection after reboot / `.theme` association | At this milestone, registry reports Aero but post-reboot windows render with Luna; direct `.theme` loading failed. The subsequent manifest repair above fixes native Themes-tab/direct loading. Automatic appearance persistence remains separate; independent of the Pinball repair |
 | Other VGA firmware, GPU drivers, physical hardware, other games, sustained stability | Not tested; no expanded hardware compatibility claim |
 
 Evidence root `.work/pinball-20261126/`; input engineering image `7166cc60…2af91fb`,

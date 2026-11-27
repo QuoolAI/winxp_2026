@@ -2,6 +2,17 @@
 
 ## Current checkpoint
 
+2026-11-26 host / 2026-11-27 UTC, XP25 Aero Themes-tab error repaired in the existing VM.
+* The desktop theme lacked five standard icon references; native `_OnSetIcons` propagates the last
+  missing value as file-not-found. Generated manifest now supplies Luna's standard icon references.
+  Signed style, native binaries and Pinball VGA repair are unchanged; Source/ remains untouched.
+* 18 host tests pass. Native CPL: old file reproduces the exact error; corrected direct opening,
+  Windows XP → Aero and Classic → Aero succeed in the disposable guest, followed by normal shutdown
+  and offline hash readback. In `XP25-Winlogon-Fix`, live file replacement with backup/byte comparison,
+  direct opening and Windows XP → Aero pass. Original CD restored; VM left running on Aero.
+* Automatic startup appearance remains a separate limitation; no reboot persistence claim.
+  [Cause, hashes, commands, screenshots and rollback](aero-theme-loading.md).
+
 2026-11-26 host / 2026-11-27 UTC, Pinball full-screen repair installed in virt-manager.
 * Recovered the original triage dump; native diagnostics identify palette IOCTL error 87. The VGA
   miniport gates DAC fallback using a mode timing bit instead of the controller's hardware capability.

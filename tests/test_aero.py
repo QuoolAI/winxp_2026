@@ -151,6 +151,28 @@ class StyleSourceTests(unittest.TestCase):
         self.assertIn('[ColorScheme.Aero]', text)
         self.assertIn('DisplayName = XP25 Aero', text)
 
+    def test_desktop_theme_supplies_every_icon_read_by_the_themes_tab(self):
+        """An absent final GetIcon value aborts XP's Themes tab with file-not-found.
+
+        Check the native consumer's list against the generated manifest and keep
+        the installed Windows defaults for each icon (no new icon dependencies).
+        """
+        import configparser
+        import re
+        consumer = (ROOT / 'Source/XPSP1/NT/shell/themes/themeui/themepg.cpp').read_text(encoding='latin1')
+        block = consumer[consumer.index('LPCWSTR s_Icons['):]
+        block = block[:block.index('};')]
+        icons = [s.replace('\\\\', '\\') for s in re.findall(r'L"([^"]+)"', block)]
+        self.assertEqual(len(icons), 5)
+        generated = configparser.ConfigParser(interpolation=None)
+        generated.read_string(self.gen.THEME_FILE)
+        reference = configparser.ConfigParser(interpolation=None)
+        reference.read(ROOT / 'Source/XPSP1/NT/shell/themes/themefiles/pro/luna.theme', encoding='latin1')
+        for icon in icons:
+            section, key = icon.rsplit(':', 1)
+            self.assertTrue(generated.has_option(section, key), icon)
+            self.assertEqual(generated[section][key], reference[section][key], icon)
+
     def test_no_luna_artwork_names(self):
         """The art is generated; no file of Luna's blue scheme is reused by name."""
         luna = {p.name.lower() for p in (ROOT / 'Source/XPSP1/NT/shell/themes/themedir/luna/blue').iterdir()}
