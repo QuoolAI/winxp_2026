@@ -1,0 +1,11 @@
+--- a/drivers/video/ms/vga/mini/vesa.c
++++ b/drivers/video/ms/vga/mini/vesa.c
+@@ -727,4 +727,7 @@
+                                 VideoModePtr->frequency = 1;
+                                 VideoModePtr->Int10ModeNumber = (((ULONG)*ModePtr) << 16) | 0x00004f02;
+                                 VideoModePtr->Granularity = ModeBlock->WinGranularity << 10;
+-                                VideoModePtr->NonVgaHardware = (ModeBlock->ModeAttributes & 0x20) ? TRUE : FALSE;
++                                // XP25: DAC fallback depends on the controller's VGA
++                                // register compatibility, not the mode's VGA timing/layout.
++                                // VBE 0101h can be non-VGA on a VGA-compatible controller.
++                                VideoModePtr->NonVgaHardware = (InfoBlock->Capabilities & VBE_CAP_NOT_VGA) ? TRUE : FALSE;

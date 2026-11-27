@@ -6,6 +6,25 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## Pinball palette repair, 2026-11-26 host / 2026-11-27 UTC
+
+| Check | Recorded result |
+| --- | --- |
+| Original F4 crash | Reproduced under Luna and Aero; triage dump plus bounded native framebuf diagnostic identify palette IOCTL error 87 |
+| Standard VGA firmware probe | VBE palette call returns AX=0100; controller capabilities 0001, mode attributes 00BB. Firmware-call evidence only |
+| Native source control/candidate build (`pinball-vga-01`) | Both compile; normal build-guest shutdown. Source-built binaries retained for comparison, not installed |
+| Version-bounded SP3 VGA correction | 16 code bytes plus PE checksum; output `08e425c7…ef38c71`. Controller hardware capability now governs existing DAC fallback |
+| Host checks | Seven focused Pinball tests pass, including 131,072 actual i386 instruction-block cases; existing 17 Aero tests pass |
+| KVM UP (`fixed-up-02`) | Three F4 full-screen/windowed cycles per theme (Luna and Aero); native 640×480×8 mode plus full-screen Pinball geometry; gameplay screenshots; 32 bpp restoration; closed game/observer and genuine shutdown. Both cached/active driver hashes verified offline |
+| MP/TCG (`fixed-mp-tcg-01`) | Boot/installer/observer run, then current-theme query timeout before game launch. No full-screen verdict; failed evidence retained |
+| `XP25-Winlogon-Fix` (same UUID, KVM UP, standard VGA) | New child of its own preserved disk; six native mode transitions (three per theme), full-screen screenshots and desktop restoration to 800×600×32; game/observer close and libvirt guest-requested shutdown pass. Patched files read back; kernel/win32k/framebuf/game unchanged. Another full-screen/windowed cycle after reboot, shutdown and cache readback pass |
+| Aero selection after reboot / `.theme` association | Registry reports Aero but post-reboot windows render with Luna; direct `.theme` loading gives a missing-file error. Selecting XP25 Aero through Appearance works. Automatic appearance persistence and standalone theme loading remain unresolved; independent of the Pinball repair |
+| Other VGA firmware, GPU drivers, physical hardware, other games, sustained stability | Not tested; no expanded hardware compatibility claim |
+
+Evidence root `.work/pinball-20261126/`; input engineering image `7166cc60…2af91fb`,
+install CD `118fce3a…74a4c76f`. The failed first harness cleanup is retained separately.
+See the [repair record](pinball-fullscreen.md) for full hashes, diagnosis and VM rollback details.
+
 ## XP25 Aero v0.3 opaque desktop, 2026-11-25 host / 2026-11-26 UTC
 
 | Check | Recorded result |
@@ -1072,7 +1091,7 @@ family does not imply all releases or architectures are feasible.
 | Control Panel | Present in installed guest | Not tested | Not tested | Not tested |
 | Supplied Notepad | Installed from SP3 ISO | Observed | Edit/save/reopen roundtrip; extracted text matches | One short check |
 | Supplied Paint and Solitaire | Present in the engineering baseline | Windowed launch/drawing under Aero v0.3 observed | Screenshots in `visual-up-04` | No sustained use test |
-| Supplied 3D Pinball | Present in the engineering baseline | Windowed drawing observed | Full-screen F4 causes win32k.sys STOP 0xD3 under both Aero v0.3 and Luna | Failed in both recorded UP guests; no full-screen support claim |
+| Supplied 3D Pinball | Present in the engineering baseline | Full-screen/windowed F4 cycles under Luna and Aero with VGA palette correction | `fixed-up-02` and registered `XP25-Winlogon-Fix`: three 8-bit full-screen entries per theme, desktop restoration and normal shutdown | Pass on recorded QEMU standard VGA UP configuration; other GPUs/MP/TCG game execution and sustained stability unverified |
 | XP-era DirectDraw/Direct3D games | Not tested | Not tested | Not tested | Not tested |
 | Legacy Win32 installers/applications | Not tested | Not tested | Not tested | Not tested |
 | Python 3 | Not tested | Not tested | Not tested | Not tested |

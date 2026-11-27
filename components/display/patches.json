@@ -1,0 +1,8 @@
+{
+  "id": "vga-palette-controller",
+  "source": "drivers/video/ms/vga/mini/vesa.c",
+  "original_sha256": "01b1d552ab09d3752ba06815f0cdd1383621ab7879edc5adc2001141bc46b059",
+  "patch": "vga-palette-controller.patch",
+  "purpose": "Use VBE controller capabilities to guard legacy DAC fallback after the optional VBE palette call fails. Do not use the per-mode VGA-compatible timing bit as a controller hardware property.",
+  "tested_hardware": "QEMU pc-i440fx-8.2 standard VGA, NT 5.1 x86 XP25, KVM 1 vCPU: fixed-up-02 and registered XP25-Winlogon-Fix; three 8-bit Pinball full-screen/windowed cycles under each of Luna and Aero, gameplay and guest-requested shutdown, active/cached driver readback. Physical hardware and other video drivers untested; MP/TCG game execution unverified."
+}

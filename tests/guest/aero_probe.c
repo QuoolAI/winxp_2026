@@ -9,6 +9,9 @@
      aero_probe perf <n>                      n frame repaints and n frame-changing resizes: XP25_AERO_PERF=frame_us:<avg> resize_us:<avg>
      aero_probe mem                           XP25_AERO_MEM=commit_kb:<used> avail_phys_kb:<n>
      aero_probe identity                      XP25_AERO_IDENTITY=admin|<user> or standard|<user> (token membership)
+     aero_probe display                       current display mode and the visible Pinball window rectangle/style
+     aero_probe watch-display                 detached, bounded mode/window observer (no foreground console during full screen)
+     aero_probe stop-display                  stop that session's observer
      aero_probe current                       the user's theme (ThemeManager): XP25_AERO_CURRENT=<active|inactive>|<file>|<color>|<size>
 
    uxtheme.dll is loaded at run time; private functions are taken by ordinal (their prototypes are in
@@ -188,6 +191,77 @@ static HRESULT identity(void)
     return S_OK;
 }
 
+static HWND pinball_window;
+
+static BOOL CALLBACK find_pinball(HWND hwnd, LPARAM unused)
+{
+    WCHAR title[256];
+    int i, n;
+    (void)unused;
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    n = GetWindowTextW(hwnd, title, 256);
+    for (i = 0; i + 7 <= n; i++) {
+        if (title[i] == L'P' && title[i+1] == L'i' && title[i+2] == L'n' &&
+            title[i+3] == L'b' && title[i+4] == L'a' && title[i+5] == L'l' && title[i+6] == L'l') {
+            pinball_window = hwnd;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static HRESULT display(BOOL changes_only)
+{
+    static DEVMODEW mode;
+    static char previous[400];
+    RECT rect = {0, 0, 0, 0};
+    DWORD pid = 0;
+    LONG style = 0;
+    char line[400];
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &mode)) {
+        emit("XP25_AERO_DISPLAY=no_mode");
+        return E_FAIL;
+    }
+    pinball_window = NULL;
+    EnumWindows(find_pinball, 0);
+    if (pinball_window) {
+        if (!GetWindowRect(pinball_window, &rect)) return E_FAIL;
+        GetWindowThreadProcessId(pinball_window, &pid);
+        style = GetWindowLongW(pinball_window, GWL_STYLE);
+    }
+    wsprintfA(line, "XP25_AERO_DISPLAY=width:%lu height:%lu bpp:%lu pinball:%u left:%ld top:%ld right:%ld bottom:%ld style:%08lx pid:%lu",
+              mode.dmPelsWidth, mode.dmPelsHeight, mode.dmBitsPerPel, pinball_window != NULL,
+              rect.left, rect.top, rect.right, rect.bottom, (unsigned long)style, pid);
+    if (!changes_only || lstrcmpA(previous, line)) {
+        emit(line);
+        lstrcpyA(previous, line);
+    }
+    return S_OK;
+}
+
+static HRESULT watch_display(void)
+{
+    HANDLE stop = CreateEventW(NULL, TRUE, FALSE, L"XP25AeroDisplayStop");
+    DWORD started = GetTickCount();
+    HRESULT hr = S_OK;
+    if (!stop) return E_FAIL;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(stop);
+        emit("XP25_AERO_WATCH=already_running");
+        return E_FAIL;
+    }
+    FreeConsole();
+    emit("XP25_AERO_WATCH=started");
+    do {
+        hr = display(TRUE);
+        if (FAILED(hr)) break;
+    } while (WaitForSingleObject(stop, 500) == WAIT_TIMEOUT && GetTickCount() - started < 1800000);
+    emit("XP25_AERO_WATCH=done");
+    CloseHandle(stop);
+    return hr;
+}
+
 void WINAPI ProbeMain(void)
 {
     LPWSTR argv[8];
@@ -252,6 +326,15 @@ void WINAPI ProbeMain(void)
         hr = S_OK;
     } else if (argc >= 2 && !lstrcmpiW(argv[1], L"identity")) {
         hr = identity();
+    } else if (argc >= 2 && !lstrcmpiW(argv[1], L"display")) {
+        hr = display(FALSE);
+    } else if (argc >= 2 && !lstrcmpiW(argv[1], L"watch-display")) {
+        hr = watch_display();
+    } else if (argc >= 2 && !lstrcmpiW(argv[1], L"stop-display")) {
+        HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"XP25AeroDisplayStop");
+        hr = stop && SetEvent(stop) ? S_OK : E_FAIL;
+        if (stop) CloseHandle(stop);
+        emit_hr("XP25_AERO_WATCH_STOP", hr, NULL);
     } else {
         emit("XP25_AERO_PROBE=usage");
     }

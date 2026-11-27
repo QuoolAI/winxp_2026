@@ -2,6 +2,29 @@
 
 ## Current checkpoint
 
+2026-11-26 host / 2026-11-27 UTC, Pinball full-screen repair installed in virt-manager.
+* Recovered the original triage dump; native diagnostics identify palette IOCTL error 87. The VGA
+  miniport gates DAC fallback using a mode timing bit instead of the controller's hardware capability.
+  Native source control/candidate builds pass. A version-bounded SP3 patch changes 16 code bytes plus
+  checksum, retaining other SP3 fixes. Kernel, win32k, framebuf and Pinball remain unchanged.
+* `fixed-up-02` passes three real 8-bit full-screen/windowed cycles per theme, gameplay, game/observer
+  closure and guest shutdown. Active/cached driver hashes verified offline. Seven Pinball host tests
+  (131,072 i386 instruction cases) and the existing 17 Aero tests pass. MP/TCG boots but times out at
+  a theme query before Pinball launch; failed evidence retained, no full-screen verdict there.
+* `XP25-Winlogon-Fix` uses a new child of its own preserved disk with the VGA repair, active/cached
+  copies, and the existing Aero v0.3 trust/style payload. Three native 8-bit full-screen/windowed
+  cycles per theme, closure and shutdown pass (12 gates); another cycle after reboot, shutdown and
+  exact file readback pass. Kernel/win32k/framebuf/game remain byte-identical. Test CD removed;
+  VM restarted. Other domain XML hashes unchanged. Evidence under `.work/pinball-20261126/`;
+  Source/ unchanged. [Diagnosis, commands, hashes and rollback](pinball-fullscreen.md).
+* Separate theme limitation: after reboot the registry reports Aero but windows render with Luna.
+  Appearance-tab selection works; standalone `.theme` loading gives a missing-file error. No default
+  Aero appearance persistence claim; both actual styles passed the Pinball checks before reboot.
+* Earlier, a read-only libvirt screenshot request disconnected QEMU; libvirt reported a crash before
+  any disk/XML change. Preserved that disk, restored the VM on its original disk, and switched to VNC
+  capture. Host cause unconfirmed. Relocated three verified pip cache entries with retained symlinks
+  to recover usable root space; no data discarded. The incident is distinct from later normal shutdowns.
+
 2026-11-25 host / 2026-11-26 UTC, XP25 Aero v0.3 opaque desktop milestone (branch `xp25-aero`).
 * Recovered Claude's last pack with exact input provenance. A fresh guest rejected it with
   `0x900700b7`: the Header child preceded its parent. Fixed the order; native pack/parse passes.
