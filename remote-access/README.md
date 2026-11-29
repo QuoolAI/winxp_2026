@@ -16,7 +16,8 @@ Browser (anywhere) --HTTPS + MEA sign-in--> MEA (CloudFront / ALB)
   --> relay EC2, private address:5900   (security group: Guacamole task only)
   <== SSH reverse tunnel, carried over AWS SSM Session Manager (outbound only)
   --> home KVM host: 127.0.0.1:5925, xp25-newbie-broker
-  --> a new XP25-Newbie VM per connection (overlay of the frozen Newbie template; QEMU VNC on
+  --> a new XP25-Newbie VM per connection (overlay of the frozen Newbie template; VNC after Winlogon is interactive;
+      QEMU VNC on
       127.0.0.1 with the same password; filter xp25-browser-merlin: browser gateway, MerlinAI relay)
 ```
 
@@ -36,7 +37,7 @@ port 5902, its own restricted key and the user unit `mea-xp25-admin-tunnel`.
 | `home/xp25-tunnel-health` | home host | Logs whether the local VNC console answers before each tunnel attempt. |
 | `home/xp25-tunnel.service` | home host | systemd unit: starts after the network, restarts forever every 15 s, runs as the unprivileged account with a read-only system and no capabilities. |
 | `newbie_template.py` | home host | Builds the frozen Newbie template from image-04 and an applied MerlinAI update. The template has its own MerlinAI installation, no Supermium profile and automatic logon; it is checked offline and by a verification boot. |
-| `home/xp25_newbie_broker.py` | home host, as the libvirt user | On 127.0.0.1:5925: for every connection, a new overlay and the transient domain `XP25-Newbie`. VNC is relayed to that VM, which is destroyed with its overlay on disconnect. |
+| `home/xp25_newbie_broker.py` | home host, as the libvirt user | Creates a transient VM and overlay per connection. It waits up to 45 seconds for Winlogon's interactive desktop marker, then relays VNC. A disconnect during boot or use cleans up that session. |
 | `home/xp25-newbie-broker.service` | home host | systemd `--user` unit for the broker; configuration in `~/.config/xp25/newbie-broker.json`. |
 
 No private key, access key or VNC password is stored in this repository.
@@ -95,6 +96,7 @@ minute.
 | `Host key verification failed` | The relay was replaced. Update the pinned key in `/etc/xp25-tunnel/known_hosts` from a new provisioning record. |
 | `remote port forwarding failed` | A previous session still holds the port; it clears within 45 s and the service retries. |
 | Guacamole shows a VNC authentication error | The VNC password in libvirt and in the MEA registration differ; re-register. |
+| Guacamole disconnects during startup | Check the broker journal for `desktop_ready` followed by `vm_started`. A timeout means the template failed to reach the interactive desktop within the startup window. |
 
 The relay's own state can be checked with SSM Run Command
 (`ss -ltn` should show sshd on `127.0.0.1:22`, and port 5900 on the private

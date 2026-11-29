@@ -2,6 +2,17 @@
 
 ## Current checkpoint
 
+2026-11-28, MEA XP25 desktop refresh.
+* Reproduced Guacamole's early VNC disconnect with the same guacd 1.6.0 image.
+  The broker now waits for Winlogon's interactive desktop signal before forwarding VNC.
+  After rollout, guacd receives graphics through the live MEA relay for the
+  52-second test. The guest is cleaned up on disconnect.
+* System Properties removes the registration block and moves the native Computer section up.
+  A guest screenshot confirms the processor and RAM are visible beneath Computer.
+* Activated a frozen child of the shared Newbie template with the System Properties resource
+  change, Pinball VGA fix, XP25 Aero and the corrected Themes-tab manifest. The original
+  template and broker configuration are preserved. [Build and verification record](mea-desktop-refresh.md).
+
 2026-11-26 host / 2026-11-27 UTC, XP25 Aero Themes-tab error repaired in the existing VM.
 * The desktop theme lacked five standard icon references; native `_OnSetIcons` propagates the last
   missing value as file-not-found. Generated manifest now supplies Luna's standard icon references.

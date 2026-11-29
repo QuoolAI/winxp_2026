@@ -6,6 +6,17 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## MEA XP25 desktop refresh, 2026-11-28
+
+| Check | Recorded result |
+| --- | --- |
+| Early boot connection | Same guacd 1.6.0 image reproduced the live client's VNC message failure. The patched broker waits for the interactive desktop. A fresh candidate guest stayed connected for 55 seconds and cleaned up on disconnect |
+| Live MEA relay | Default VNC settings through the private relay and the updated broker. Graphics arrived at 16 seconds and continued through the 52-second test. Guest cleanup passed. Browser sign-in and lease UI untested |
+| System Properties General tab | Native dialog opens with the registration block removed. Computer heading, CPU, frequency and RAM are visible |
+| Refreshed template | Autologon, native install, guest shutdown, image check and readback pass. Aero and signed Luna enumerate. The corrected theme manifest and both VGA miniport copies match the previously verified repairs |
+
+[Build, rollout and scope of tests](mea-desktop-refresh.md).
+
 ## XP25 Aero `.theme` loading, 2026-11-26 host / 2026-11-27 UTC
 
 | Check | Recorded result |

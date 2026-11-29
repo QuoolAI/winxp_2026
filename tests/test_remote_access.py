@@ -90,6 +90,8 @@ class NewbieBrokerTests(unittest.TestCase):
             self.calls.append(args)
             if args[0] == 'create':
                 self.defined.append(Path(args[1]).read_text())
+                for serial in d.glob('vms/*.serial.log'):
+                    serial.write_bytes(self.boot_log)
             return subprocess.CompletedProcess(args, 0, '', '')
 
         def qemu_img(cmd, check=True, **kw):
@@ -98,6 +100,7 @@ class NewbieBrokerTests(unittest.TestCase):
         broker_mod.virsh = virsh
         broker_mod.subprocess = type('S', (), {'run': staticmethod(qemu_img), 'CompletedProcess': subprocess.CompletedProcess})
         self.json = json
+        self.boot_log = b'{"xp25_winlogon":"session_interactive","status":42}\n'
 
     def tearDown(self):
         self.vm.close()
@@ -158,6 +161,35 @@ class NewbieBrokerTests(unittest.TestCase):
         broker = self.broker_mod.Broker(self.cfg)
         with self.assertRaises(SystemExit):
             broker.check()       # a writable template is refused
+
+    def test_vnc_waits_for_the_interactive_desktop(self):
+        import socket
+        import threading
+        import time
+        self.boot_log = b'{"xp25_winlogon":"core_ready"}\n'
+        broker = self.broker_mod.Broker(self.cfg)
+        broker.work.mkdir()
+        client, far = socket.socketpair()
+        done = threading.Thread(target=broker.handle, args=(client, 'test'))
+        done.start()
+        self.vm.settimeout(.5)
+        try:
+            with self.assertRaises(socket.timeout):
+                self.vm.accept()
+            (serial,) = broker.work.glob('*.serial.log')
+            marker = self.broker_mod.DESKTOP_READY
+            with serial.open('ab', buffering=0) as log:
+                log.write(marker[:20])
+                time.sleep(.3)
+                log.write(marker[20:] + b'\n')
+            self.vm.settimeout(5)
+            vm, _ = self.vm.accept()
+            vm.close()
+        finally:
+            far.close()
+            done.join(5)
+        self.assertFalse(done.is_alive())
+        self.assertEqual(list(broker.work.iterdir()), [])
 
     def test_broker_unit_runs_as_the_user_and_restarts(self):
         unit = configparser.ConfigParser(strict=False, interpolation=None)

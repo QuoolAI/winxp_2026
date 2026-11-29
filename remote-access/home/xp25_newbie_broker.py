@@ -7,8 +7,10 @@ VM: an empty qcow2 overlay of the frozen Newbie template
 (remote-access/newbie_template.py), started as the transient libvirt domain
 XP25-Newbie with the XP25 hardware profile, the XP25-Isolated network and the
 xp25-browser-merlin filter (Internet through the browser gateway, MerlinAI
-relay). The connection is relayed byte for byte to that VM's own VNC server,
-which keeps the password MEA's Guacamole connection already uses. When either
+relay). The broker waits for XP25 Winlogon's interactive desktop marker before
+connecting to VNC. This avoids sending Guacamole the rapid firmware display
+changes during boot. The connection is then relayed byte for byte, using the
+VM's VNC password already configured in MEA. When either
 side closes, the VM is destroyed and its overlay and COM1 log are deleted:
 nothing a Newbie did reaches the next connection.
 
@@ -38,6 +40,8 @@ import time
 from xml.sax.saxutils import quoteattr
 
 VIRSH = ['virsh', '-c', 'qemu:///system']
+DESKTOP_READY = b'"xp25_winlogon":"session_interactive"'
+BOOT_TIMEOUT = 45
 DOMAIN = """<domain type='kvm'>
   <name>{name}</name>
   <description>Disposable XP25 desktop for one Mise En Abyme Newbie connection; created and destroyed by remote-access/home/xp25_newbie_broker.py.</description>
@@ -64,7 +68,7 @@ DOMAIN = """<domain type='kvm'>
       <model type='rtl8139'/>
       <filterref filter={filter}>{parameters}</filterref>
     </interface>
-    <serial type='file'><source path={serial}/><target port='0'/></serial>
+    <serial type='file'><source path={serial} append='on'/><target port='0'/></serial>
     <input type='tablet' bus='usb'/>
     <graphics type='vnc' port='{port}' autoport='no' listen='127.0.0.1' passwd={password}>
       <listen type='address' address='127.0.0.1'/>
@@ -104,7 +108,23 @@ class Session:
         self.disk = broker.work / ('newbie-%s.qcow2' % self.id)
         self.serial = broker.work / ('newbie-%s.serial.log' % self.id)
         self.vm = None
+        self.created = False
         self.closed = threading.Event()
+
+    def wait_for_desktop(self, serial):
+        deadline = time.monotonic() + BOOT_TIMEOUT
+        tail = b''
+        while time.monotonic() < deadline:
+            if self.closed.is_set():
+                raise ConnectionAbortedError('client session replaced during boot')
+            if select.select([self.client], [], [], 0)[0] and not self.client.recv(1, socket.MSG_PEEK):
+                raise ConnectionAbortedError('client disconnected during boot')
+            data = tail + serial.read(8192)
+            if DESKTOP_READY in data:
+                return
+            tail = data[-(len(DESKTOP_READY) - 1):]
+            self.closed.wait(.2)
+        raise TimeoutError('XP25 desktop did not become interactive')
 
     def start(self):
         c = self.b.cfg
@@ -120,10 +140,19 @@ class Session:
         fd = os.open(definition, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as f:
             f.write(xml)
+        # Retain a read descriptor across libvirt's file ownership change.
+        # Keep the serial log private even while the startup marker is read.
+        started = time.monotonic()
         try:
-            virsh('create', str(definition))
+            fd = os.open(self.serial, os.O_RDONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'rb', buffering=0) as serial:
+                virsh('create', str(definition))
+                self.created = True
+                definition.unlink()
+                self.wait_for_desktop(serial)
         finally:
-            definition.unlink()
+            definition.unlink(missing_ok=True)
+        log(event='desktop_ready', session=self.id, seconds=round(time.monotonic() - started, 1))
         started = time.time()
         while True:
             try:
@@ -171,13 +200,13 @@ class Session:
         for s in (self.client, self.vm):
             if s:
                 s.close()
-        r = virsh('destroy', self.b.cfg['domain'], check=False)
+        r = virsh('destroy', self.b.cfg['domain'], check=False) if self.created else None
         for path in (self.disk, self.serial):
             try:
                 path.unlink()
             except FileNotFoundError:
                 pass
-        return r.returncode == 0
+        return r is not None and r.returncode == 0
 
 
 class Broker:
@@ -214,7 +243,10 @@ class Broker:
         with self.lock:
             if self.current:
                 self.current.stop()
-                self.current_done.wait(60)
+                if not self.current_done.wait(60):
+                    client.close()
+                    log(event='session_rejected', reason='previous_cleanup_timeout')
+                    return
             session = Session(self, client, peer)
             done = threading.Event()
             self.current, self.current_done = session, done
@@ -224,6 +256,8 @@ class Broker:
         try:
             session.start()
             reason = session.pump()
+        except ConnectionAbortedError:
+            reason = 'replaced' if session.closed.is_set() else 'client_closed'
         except Exception as e:  # the VM could not be started: the client is closed, nothing is kept
             log(event='session_error', session=session.id, error=str(e)[-300:])
         finally:
