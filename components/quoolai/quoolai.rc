@@ -1,0 +1,42 @@
+#include <windows.h>
+#include "resource.h"
+
+ID_ICON ICON "quoolai.ico"
+1 RT_MANIFEST "quoolai.manifest"
+
+ID_ARTICLE DIALOGEX 0, 0, 294, 175
+STYLE DS_SETFONT | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+CAPTION "QuoolAI"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON ID_ICON, -1, 8, 8, 18, 18
+    LTEXT "Windows interface help", ID_TITLE, 31, 10, 255, 10
+    LTEXT "Built-in help", ID_SOURCE, 31, 24, 255, 20
+    COMBOBOX ID_TOPICS, 8, 42, 278, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    EDITTEXT ID_TEXT, 8, 59, 278, 72, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Select (Ctrl+Alt+F1)", ID_SELECT, 8, 136, 81, 14
+    PUSHBUTTON "Details", ID_DETAILS, 93, 136, 49, 14
+    PUSHBUTTON "Troubleshoot", ID_TROUBLE, 146, 136, 58, 14
+    PUSHBUTTON "Related settings", ID_RELATED, 208, 136, 63, 14
+    PUSHBUTTON "Ask AI", ID_AI, 8, 155, 81, 14
+    PUSHBUTTON "Settings", ID_SETTINGS_BUTTON, 93, 155, 49, 14
+    DEFPUSHBUTTON "Close", IDCANCEL, 235, 155, 51, 14
+END
+
+ID_SETTINGS DIALOGEX 0, 0, 312, 154
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "QuoolAI Settings"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTOCHECKBOX "Enable AI requests", ID_ENABLE, 8, 8, 150, 12
+    LTEXT "Chat completions URL", -1, 8, 27, 295, 10
+    EDITTEXT ID_ENDPOINT, 8, 38, 295, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "Model", -1, 8, 58, 80, 10
+    EDITTEXT ID_MODEL, 8, 69, 139, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "API key (HTTPS only)", -1, 157, 58, 146, 10
+    EDITTEXT ID_KEY, 157, 69, 146, 14, ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP
+    AUTOCHECKBOX "Remove stored key for this URL", ID_CLEAR, 157, 88, 147, 12
+    LTEXT "Leave the key field empty to keep the stored key. For Ollama, enter its /v1/chat/completions URL and model name.", -1, 8, 108, 295, 22
+    DEFPUSHBUTTON "OK", IDOK, 197, 134, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 253, 134, 50, 14
+END

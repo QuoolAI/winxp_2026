@@ -6,6 +6,31 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## QuoolAI engineering preview, 2026-11-29
+
+The preview runs in private NIC-free overlays of the frozen XP25 Aero and VGA
+engineering baseline. It changes Explorer's Start-menu Help target and adds a
+native program. Compatibility claims apply to the recorded guest only.
+
+| Check | Recorded result |
+| --- | --- |
+| Native x86 executable | NT 5.1 PE headers and all imports resolve against the guest extraction |
+| Explorer Help and Display Properties | Start-menu Help launches QuoolAI. Selecting the Screen resolution slider shows its offline article in `kvm-up-05` |
+| AI transport and cache | Loopback HTTP Chat Completions response observed in `kvm-up-05`. Cached request produces the separate cached label and no additional network request |
+| Existing caption Help and F1 | Caption Help selects a control in the opt-in Win32 fixture and consumes the selecting click. Real F1 delivered the fixture's `WM_HELP` route to QuoolAI. Installed applications with their own handlers retain their paths |
+| Preview guest regression | `kvm-up-11` (1-vCPU KVM), `kvm-mp-06` (2-vCPU KVM), and `tcg-up-10` (1-vCPU TCG) passed native caption and F1 in the opt-in fixture, click suppression, three Esc cycles, Notepad, visible password-edit exclusion, Luna, Classic, Aero and guest shutdown |
+| Protected targets | `protected-kvm-10` refused startup on a separate desktop. Full-screen Pinball stayed at 640×480×8 when the shortcut was pressed, then restored 32-bit windowed mode. The guest shut down normally. Actual Winlogon lock/unlock with QuoolAI resident remains unverified |
+| Derived Display Settings adapter | Unmodified control and two-ID candidate built successfully, with equal export tables. Both read back as ThemeUI 6.0.2800.1106. Installed ThemeUI is 6.0.2900.6437. The compiled adapter is outside the preview image |
+| Standalone preview image | QCOW2 check passed, guest sectors match the staged UP overlay, and the image reports no backing file |
+| OpenAI and Ollama | Live endpoint and model quality unverified. Stock NT 5.1 lacks the direct TLS capability. The fixture tests the OpenAI-compatible format |
+| Full acceptance | Universal title-bar integration and the full stock/third-party app and secure-desktop matrix remain open |
+
+Runs use the same import-checked QuoolAI executable. Earlier retries kept
+their failure logs, including a request timeout with the offline fallback
+reported in `kvm-up-10`.
+
+[Build, provenance and coverage](quoolai.md).
+
 ## MEA XP25 desktop refresh, 2026-11-28
 
 | Check | Recorded result |

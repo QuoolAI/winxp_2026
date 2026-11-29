@@ -2,6 +2,25 @@
 
 ## Current checkpoint
 
+2026-11-29, QuoolAI engineering preview on `xp25-quoolai`.
+* Audited the installed XP25 Help components and separate Classic and themed
+  frame paths. Built and import-checked an independent NT 5.1 x86 program with
+  an offline topic index, active-window selection, a context-aware native
+  article popup, provider settings and an in-memory cache.
+* A private image routes Start-menu Help to QuoolAI through one pinned Explorer
+  resource. The display settings slider resolves to its own offline article.
+  Local Chat Completions and cache behavior were exercised with a guest
+  loopback test server. An optional Win32 Help adapter preserves legacy fallback.
+* The preview suite passed on single-vCPU KVM, two-vCPU KVM and QEMU TCG.
+  A separate single-vCPU protection run exercised an alternate desktop and
+  full-screen Pinball. The standalone image passed the QCOW2 check and
+  matches the staged overlay's sectors.
+* The focused Display Settings adapter and its control compiled in the native
+  build guest. The resulting ThemeUI version predates the installed security-serviced
+  module. Universal caption rendering and broader legacy routing remain open.
+  All packaging and testing used private copies of the existing media.
+  [Architecture, usage and reproducible image](quoolai.md).
+
 2026-11-28, MEA XP25 desktop refresh.
 * Reproduced Guacamole's early VNC disconnect with the same guacd 1.6.0 image.
   The broker now waits for Winlogon's interactive desktop signal before forwarding VNC.

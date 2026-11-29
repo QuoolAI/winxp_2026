@@ -1,0 +1,152 @@
+# QuoolAI engineering preview
+
+QuoolAI is a native NT 5.1 x86 help application. In the engineering image, open
+**Start → Help and Support** to start it or view the offline topic index.
+With the window you want to inspect active, press **Ctrl+Alt+F1**, hover over a
+control, then click. The blue outline shows the current target. Press **Esc**
+to cancel. The tray icon reopens the help index. The process runs in the user's
+interactive session. QuoolAI starts when opened and stays available until Exit
+or logoff.
+
+## XP25 Help architecture
+
+Paths below are relative to the reference `Source/XPSP1/NT/`. That copy is
+outside the sparse QuoolAI worktree and is used read-only.
+
+| Area | Reference paths and behavior |
+| --- | --- |
+| USER32 | `windows/core/ntuser/client/client.c` has the client-side creation path and its call into Win32k. `client/dlgbegin.c` maps dialog styles to `WS_EX_CONTEXTHELP`. `client/clmsg.c` handles default `WM_HELP` propagation to the parent or owner. `client/help.c` handles `WinHelpW/A`, including control-to-topic maps and legacy popup commands. `client/msgbox.c` can call an application callback or forward Help to the owner. |
+| Classic Win32k | `windows/core/ntuser/rtl/winmgr.c` returns `HTHELP` for the context button and allocates distinct hits for sizing and closing. `kernel/dwp.c` dispatches non-client mouse events, tracks the button via `kernel/caption.c` and issues `WM_SYSCOMMAND`. `kernel/syscmd.c` handles `SC_CONTEXTHELP` via `xxxHelpLoop` in `kernel/help.c`, which captures the mouse, displays the help cursor, consumes the selected click, and sends `WM_HELP` with `HELPINFO`. `kernel/createw.c` owns both creation and destruction. `kernel/minmax.c` accounts for button placement, and `kernel/winable2.c` describes caption buttons to accessibility clients. |
+| F1 and menus | `windows/core/ntuser/kernel/input.c` posts `WM_KEYF1` on F1. `kernel/dwp.c` handles the default control path. `kernel/menu.c` supplies `HELPINFO_MENUITEM` and the command ID when F1 is used in an active menu. Application accelerators and native message handlers can override default behavior. |
+| Luna and XP25 Aero | `shell/themes/uxtheme/nctheme.cpp` has separate frame metrics, `WM_NCPAINT`, `WM_NCHITTEST`, hit testing and button tracking. Both Classic and themed layout choose the min/max box group or the legacy help button. Adding `WS_EX_CONTEXTHELP` to an ordinary window cannot add a fourth button. A fourth button needs matching layout, paint, hit, tracking, accessibility and minimum-size changes in both implementations. |
+| Common controls and dialogs | `shell/comctl32/v5/prsht.c` and `v6/prsht.c` use both `PSN_HELP` for property-sheet Help and `WM_HELP` for individual controls. The versions also have control-specific handling such as `listview.c` and `tbcust.c`. |
+| Display Properties | `shell/cpls/desknt5/deskid.h` defines control IDs 1808 for resolution and 1807 for color quality. `shell/themes/themeui/settingspg.cpp` resolves those IDs via `sc_MultiMonitorHelpIds`, then invokes WinHelp for `WM_HELP` or `WM_CONTEXTMENU`. |
+| Explorer and Shell32 | `shell/explorer/tray.cpp` calls `_ExecResourceCmd(IDS_HELP_CMD)`. `explorer.rc` defines string 732. The installed XP25 binary already used `XP25Help.exe` for that one command. `shell/shell32/defview.cpp` uses HTML Help for some Explorer views, and `browse.cpp` handles WinHelp in browse dialogs. |
+| Help runtimes and MSAA | `admin/pchealth/helpctr` is Help and Support Center. `enduser/stuff/{hh,hhctrl,htmlhelp}` contains the HTML Help launcher and control. `windows/oleacc/oleacc/{window,titlebar}.cpp` handles accessibility for stock windows and caption controls. The supplied image has both `winhlp32.exe` and `hh.exe`, plus `hhctrl.ocx` and `oleacc.dll`. |
+
+The read-only guest extraction is in `.work/quoolai-01/inventory/`.
+Representative installed file hashes are USER32 `4cccacd3…`, win32k
+`f698e04d…`, comctl32 `853c4a03…`, uxtheme `5d114d97…`, Shell32
+`9181cedb…`, Explorer `e41a66db…` and ThemeUI `5cfbe4b7…`. See
+`inventory/SHA256SUMS` and its command journal for exact values and NTFS paths.
+
+## Integration boundaries
+
+- The private image changes one English string in the audited XP25 Explorer
+  resource. The package verifies every other resource, non-resource section and
+  PE directory. Recovery is the frozen base or the saved original Explorer in
+  `C:\xp25\quoolai-explorer-before.exe`. WinHelp and HTML Help remain available.
+- An application can include `components/quoolai/integration.h` and call
+  `QuoolAI_RequestHelp(root, NULL)` for its caption Help command or pass the
+  window handle from a window-only `HELPINFO`. The function sends a bounded
+  request containing window handles. Use the handler's ordinary Help path if it
+  returns false. Applications can assign Win32 context IDs with
+  `SetWindowContextHelpId`. This preview maps built-in controls and records
+  context IDs locally. It has no third-party documentation registry.
+- An experimental source-level Display Settings handler is prepared separately
+  by `build/quoolai_native_help.py`. It redirects only the two reviewed
+  `WM_HELP` control IDs and preserves the original WinHelp path when the
+  broker declines. The control and candidate both compiled with the prepared native
+  build image. Both produced version 6.0.2800.1106. The installed, security-serviced
+  module is 6.0.2900.6437. The build and offline readback are under
+  `.work/quoolai-01/native-build-display-ready/`. The experimental binary is outside
+  the packaged desktop image.
+- The installed XP25 Aero stack uses SP3 uxtheme with an XP25 trust-key
+  replacement. Its clients import ordinals 65 and 66, absent from the
+  reference uxtheme export table. The SP3 ThemeUI also carries later security
+  fixes. See [XP25 Aero](xp25-aero-theme.md). A full Classic/Luna/Aero caption
+  addition has no verified derived-build path in this checkpoint. The image
+  uses the keyboard entry point on stock windows and the native Help path in
+  applications that opt in.
+
+## Context, privacy and provider settings
+
+The selection session uses XP's non-injecting low-level mouse and keyboard
+hooks only while armed. It limits selection to the active window. It checks
+the input desktop, excludes full-client-screen windows and known system and
+credential processes, and refuses windows with visible standard password
+edits. Password controls drawn by third-party applications remain outside the verified coverage. The locator reads geometry, classes, Win32 control IDs and context
+IDs without querying control text or values. English built-in mappings check
+known process names and exact dialog captions. The built-in topic index also
+includes topics that have no automatic window mapping. Custom-drawn controls,
+individual toolbar or menu commands, MSAA sub-elements, and undocumented
+application settings have incomplete coverage.
+
+Settings stores the endpoint and model in the user's
+`%APPDATA%\QuoolAI\settings.ini`. Credentials are stored in the user's
+Credential Manager, scoped to the configured HTTPS URL. The default model
+and endpoint are `gpt-4.1-mini` and
+`https://api.openai.com/v1/chat/completions`. AI stays off until enabled.
+For Ollama choose a reachable `/v1/chat/completions` URL and installed model.
+Plain HTTP sends no key. WinHTTP requests TLS 1.2 for HTTPS and keeps
+certificate validation enabled. The stock XP TLS stack cannot reach the
+direct OpenAI endpoint. The guest lab uses a loopback protocol fixture.
+[OpenAI GPT-4.1 mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) ·
+[Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility)
+
+Requests contain only a fixed control category and, where available, the
+built-in topic and reference text. They omit window names, process names,
+control values and private content. A worker performs bounded HTTP requests.
+Closing, switching context or cancelling drops its result. A 16-entry
+session cache keys results by app name, available Windows-file version,
+window and control classes, control ID, Help ID, Windows build, topic and
+view. Changes to provider settings clear the cache. Built-in, cached and
+fresh answers are presented with different source labels.
+
+## Reproduction
+
+All outputs below stay under the QuoolAI worktree's private `.work/`.
+The i686 compiler was extracted from the existing locally retained MinGW
+packages. The guest imports only installed Windows libraries.
+
+```sh
+cc -std=c89 -Wall -Wextra -Werror tests/quool_context.c components/quoolai/context.c \
+   -o .work/quoolai-01/quool_context
+.work/quoolai-01/quool_context
+
+python3 build/quoolai_build.py --toolchain .work/toolchain/usr/bin \
+   --guest-modules .work/quoolai-01/inventory --output .work/quoolai-01/build-new
+
+python3 build/quoolai_image.py \
+   --base ../winxp_2026/.work/pinball-20261126/runs/fixed-up-02/disk.qcow2 \
+   --sha256 6269acf849d5fc8733febd490aa329ee8532943644afd58809ee2a85807b7df6 \
+   --binary .work/quoolai-01/build-new/QuoolAI.exe --output .work/quoolai-01/image-new
+
+# Use the probe that supports watch-display for the Pinball exclusion test.
+mkdir .work/quoolai-01/media-new
+cp .work/quoolai-01/build-new/quool_probe.exe \
+   ../winxp_2026/.work/pinball-20261126/install-cd-02/cd/aero_probe.exe \
+   .work/quoolai-01/media-new/
+genisoimage -quiet -J -r -o .work/quoolai-01/test-new.iso .work/quoolai-01/media-new
+python3 vm/quoolai_lab.py --image .work/quoolai-01/image-new/disk.qcow2 \
+   --iso .work/quoolai-01/test-new.iso --output .work/quoolai-01/kvm-new
+```
+
+For a standalone preview, convert the staged overlay with `qemu-img convert -f qcow2 -O qcow2`, then verify it with `qemu-img check` and `qemu-img compare`. The local package used reflinks and committed layers only within a private copied chain. Its command log is in `.work/quoolai-01/engineering-preview/package.log`.
+
+For MP, stage the reviewed matching kernel and HAL with `--mp-kernel` and
+`--mp-hal`, then use `--cpus 2`. For software emulation use `--accel tcg`.
+The lab uses isolated overlays and no NIC. Run `--protection-only` for the alternate desktop and full-screen Pinball checks. Boot logs, QMP journals,
+screenshots, file check results and any failures are retained in the named
+run directories. See the [compatibility matrix](COMPATIBILITY.md) for
+observed results and current coverage.
+
+The checked local standalone image is
+`.work/quoolai-01/engineering-preview/XP25-QuoolAI-Preview.qcow2`.
+Its SHA-256 is `a0ae2eefa982d649d070e1a949ceafa46eb932333c10b45cbc0d74462ef369e9`.
+The guest sectors compare equal to the staged UP overlay
+(`e3170e9d8b7aeb94e0f501d8163986a2452d56d8335f682bedfc5c54a6513791`).
+The QuoolAI executable is
+`3a59ff51cb02f439cbb8ded67a08dff9f5c3d26dad5c40b5ebe8a9d6ff3a4ebb`.
+Boot an overlay of the frozen preview for experimentation.
+
+## Measured scope
+
+The observer found about 5 MiB working set at the help index and about
+6 MiB after the first local HTTP request. The two-vCPU KVM run reported
+45–47 pre-network and 55 post-network process handles. Its scripted
+resolution selection took 2,733 ms including host input delays and serial
+polling. These measurements cover the application and lab harness.
+High-cycle leak testing, direct frame and window-creation benchmarks,
+complete Winlogon lock/unlock exercises, live AI model latency, and the
+wider application compatibility matrix remain open.
