@@ -8,6 +8,13 @@ and hardware support must cite an image hash, exact version, environment and log
 
 ## Caption runs and accessibility, 2026-11-30
 
+| Later run under `.work/` | Observed in the guest |
+| --- | --- |
+| `verified-up-16`, `verified-mp-16`, `normal-tcg-15` | Same QuoolAI executable in all three guests. Existing and additional caption buttons, click suppression, cancellation, F1, offline and cached help, a developer-registered article, the credential fixture, theme switching and normal shutdown passed. |
+| `frames-up-13` | Notepad, Calculator and Paint retained the expected hit targets under all three themes. Calculator has no maximize button. Warm handle counts held steady over 100 test windows per theme. The Aero Paint process still reported running at the end of the cleanup wait. |
+| `protection-up-13` | The helper on a separate desktop declined to launch. Pinball stayed full-screen during the help shortcut, returned to the desktop display mode and shut down normally. |
+| `lock-kvm-20` | An armed selection ended on Win+L. The locked MSGINA dialog remained visible after the help shortcut. F1 showed the selected Notepad editor after unlock. Guest shutdown and QCOW2 check passed. |
+
 | Evidence under `.work/` | Verified scope |
 | --- | --- |
 | `caption-up-09`, `caption-mp-12`, `caption-tcg-12` | Stock dialog Help, offline documentation, generated and cached fixture response, ordinary caption and repeat-to-cancel, Notepad F1, protected credential fixture, Classic and Aero popup, clean shutdown. These runs use two revisions. |

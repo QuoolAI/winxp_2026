@@ -23,6 +23,15 @@ int main(void)
     other.version_ls++;
     assert(!qua_same_context(&context, &other));
     other = context;
+    strcpy(other.image_revision,"another XP25 revision");
+    assert(!qua_same_context(&context,&other));
+    other=context;
+    other.file_identity[4]++;
+    assert(!qua_same_context(&context,&other));
+    other=context;
+    other.subitem++;
+    assert(!qua_same_context(&context,&other));
+    other = context;
     other.control++;
     assert(!qua_same_context(&context, &other));
     for (mode = 0; mode < 4; ++mode) {

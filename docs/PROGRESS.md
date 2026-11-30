@@ -1,5 +1,9 @@
 # Development progress
 
+## Image-aware help and native frame checks, 2026-11-30
+
+The offline, generated, cached and application-provided article checks passed in the XP guest on KVM UP, KVM MP and TCG. The cache now includes the XP25 image revision, executable file identity and selected subitem. Native frames in Notepad, Calculator and Paint retained their supported caption controls under Luna, Classic and XP25 Aero. Full-screen Pinball stayed in its game display mode when the help shortcut was pressed. [QuoolAI build and measurements](quoolai.md)
+
 ## Context and compatibility, 2026-11-30
 
 The normal desktop scenario passed on UP KVM in `caption-up-09` and on two-vCPU KVM and TCG in `caption-mp-12` and `caption-tcg-12`. See [QuoolAI](quoolai.md) for exact builds. Local features now include per-program legacy Help, a bounded persistent cache with a clear control, explicit follow-up questions and a time-limited MSAA role reader. Theme-specific frame stress and application-by-application coverage are tracked separately.

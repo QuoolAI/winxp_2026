@@ -97,7 +97,8 @@ static void cache_load(void)
             c->text[ARRAYSIZE(c->text)-1] || c->endpoint[ARRAYSIZE(c->endpoint)-1] ||
             c->model[ARRAYSIZE(c->model)-1] || c->context.app[sizeof c->context.app-1] ||
             c->context.window_class[sizeof c->context.window_class-1] ||
-            c->context.control_class[sizeof c->context.control_class-1])
+            c->context.control_class[sizeof c->context.control_class-1] ||
+            c->context.image_revision[sizeof c->context.image_revision-1])
             ZeroMemory(c,sizeof *c);
         else cache_slot=i+1;
     }
@@ -246,7 +247,7 @@ static void poll_request(void)
                     lstrcpyW(entry->model,request->settings.model);
                     lstrcpyW(entry->endpoint,request->settings.endpoint);
                     lstrcpyW(entry->text,request->text);
-                    cache_save(slot);
+                    if (entry->context.image_revision[0]) cache_save(slot);
                 }
                 SetDlgItemTextW(article, ID_TEXT, request->text);
                 SetDlgItemTextW(article, ID_SOURCE, L"AI explanation. Details may be inferred.");
@@ -286,12 +287,36 @@ static void position_article(const RECT *anchor)
     SetWindowPos(article, NULL, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static void image_revision(char revision[128])
+{
+    WCHAR path[MAX_PATH];
+    HANDLE file;
+    DWORD n,i,size;
+    revision[0]=0;
+    if (!GetWindowsDirectoryW(path,MAX_PATH) || path[1]!=L':') return;
+    lstrcpyW(path+2,L"\\xp25\\image-revision.txt");
+    file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,
+                     FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    if (file==INVALID_HANDLE_VALUE) return;
+    size=GetFileSize(file,NULL);
+    if (size && size<128 && ReadFile(file,revision,size,&n,NULL) && n==size) {
+        while (n && (revision[n-1]=='\r' || revision[n-1]=='\n')) --n;
+        revision[n]=0;
+        for (i=0;i<n;++i) if ((unsigned char)revision[i]<32 || (unsigned char)revision[i]>126) {
+            revision[0]=0;
+            break;
+        }
+    } else revision[0]=0;
+    CloseHandle(file);
+}
+
 static void show_article(const QuaContext *context, const RECT *anchor, HWND root)
 {
     stop_access();
     KillTimer(broker,TIMER_ACCESSIBILITY);
     followup[0]=0;
     current = *context;
+    image_revision(current.image_revision);
     have_app_doc = root && current.topic == Q_GENERAL && qua_app_description(root,current.help_id,&app_doc);
     view_mode = 0;
     cancel_request(NULL);

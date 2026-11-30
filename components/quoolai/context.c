@@ -104,7 +104,7 @@ int qua_same_context(const QuaContext *a, const QuaContext *b)
         a->topic == b->topic && a->role == b->role && a->control == b->control &&
         a->help_id == b->help_id && a->version_ms == b->version_ms &&
         a->version_ls == b->version_ls && a->windows_build == b->windows_build &&
-        !strcmp(a->app, b->app) && !strcmp(a->window_class, b->window_class) &&
+        !strcmp(a->image_revision,b->image_revision) && !strcmp(a->app, b->app) && !strcmp(a->window_class, b->window_class) &&
         !strcmp(a->control_class, b->control_class);
 }
 

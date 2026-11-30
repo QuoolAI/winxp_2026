@@ -2,11 +2,11 @@
 
 QuoolAI is a native NT 5.1 x86 help application. In the engineering image, open
 **Start → Help and Support** to start it or view the offline topic index.
-With the window you want to inspect active, press **Ctrl+Alt+F1**, hover over a
+With the window you want to inspect active, click **?** or press **Ctrl+Alt+F1**, hover over a
 control, then click. The blue outline shows the current target. Press **Esc**
 to cancel. The tray icon reopens the help index. The process runs in the user's
-interactive session. QuoolAI starts when opened and stays available until Exit
-or logoff.
+interactive session. The engineering image starts QuoolAI at logon. The tray
+menu offers Exit.
 
 ## XP25 Help architecture
 
@@ -41,8 +41,8 @@ Representative installed file hashes are USER32 `4cccacd3…`, win32k
   window handle from a window-only `HELPINFO`. The function sends a bounded
   request containing window handles. Use the handler's ordinary Help path if it
   returns false. Applications can assign Win32 context IDs with
-  `SetWindowContextHelpId`. This preview maps built-in controls and records
-  context IDs locally. It has no third-party documentation registry.
+  `SetWindowContextHelpId`, and register local help text through
+  `components/quoolai/developer.h`.
 - An experimental source-level Display Settings handler is prepared separately
   by `build/quoolai_native_help.py`. It redirects only the two reviewed
   `WM_HELP` control IDs and preserves the original WinHelp path when the
@@ -54,10 +54,9 @@ Representative installed file hashes are USER32 `4cccacd3…`, win32k
 - The installed XP25 Aero stack uses SP3 uxtheme with an XP25 trust-key
   replacement. Its clients import ordinals 65 and 66, absent from the
   reference uxtheme export table. The SP3 ThemeUI also carries later security
-  fixes. See [XP25 Aero](xp25-aero-theme.md). A full Classic/Luna/Aero caption
-  addition has no verified derived-build path in this checkpoint. The image
-  uses the keyboard entry point on stock windows and the native Help path in
-  applications that opt in.
+  fixes. The engineering image uses a same-session caption companion for
+  eligible stock frames. Its exclusions and theme tests are recorded below.
+  [XP25 Aero](xp25-aero-theme.md)
 
 ## Context, privacy and provider settings
 
@@ -78,9 +77,9 @@ Credential Manager, scoped to the configured HTTPS URL. The default model
 and endpoint are `gpt-4.1-mini` and
 `https://api.openai.com/v1/chat/completions`. AI stays off until enabled.
 For Ollama choose a reachable `/v1/chat/completions` URL and installed model.
-Plain HTTP sends no key. WinHTTP requests TLS 1.2 for HTTPS and keeps
-certificate validation enabled. The stock XP TLS stack cannot reach the
-direct OpenAI endpoint. The guest lab uses a loopback protocol fixture.
+Plain HTTP sends no key. The current HTTPS build uses a pinned Mbed TLS
+library and public CA bundle. The recorded requests cover a loopback
+protocol fixture and a separate certificate-validated local model.
 [OpenAI GPT-4.1 mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) ·
 [Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility)
 
@@ -91,7 +90,8 @@ Closing, switching context or cancelling drops its result. A 16-entry
 session cache keys results by app name, available Windows-file version,
 window and control classes, control ID, Help ID, Windows build, topic and
 view. Changes to provider settings clear the cache. Built-in, cached and
-fresh answers are presented with different source labels.
+fresh answers are presented with different source labels. The current persistent cache
+also checks the XP25 image revision, file identity and selected subitem.
 
 ## Reproduction
 
@@ -176,3 +176,25 @@ In Settings enter comma-separated executable names to keep those programs' origi
 For list, tab, toolbar, tree and similar controls, a short-lived copy of QuoolAI reads numeric MSAA roles and child IDs in the user's session. It never asks for a control's name, value or document contents. The broker polls the helper and closes it after a deadline. Native menus use USER menu geometry, help IDs and command IDs. The stock Notepad mapping for Open, Save and Word Wrap comes from `shell/osshell/accesory/notepad/notepad.h`. Common file-name and file-type mappings use the control associations in `shell/comdlg32/filenew.cpp`. Applications with custom controls or inaccessible providers fall back to a limited article.
 
 The warm/cold frame probe starts its own Notepad, Calculator and Paint processes and checks original caption hits, maximize where the application supports it, minimize and restore. Launch and handle results are stored per theme. Appendix runs use `vm/quoolai_lab.py --frame-cases`. The image manifest for `.work/tls-up-12` records disk hash `8e4cd64a64adf8b830f994ce7f8df99bf1e62b77d536c3cf6243da8d93b345a6`.
+
+## Current private images and measured results, 2026-11-30
+
+QuoolAI.exe SHA-256 is `6ab4f91abcb04d95434f95c0df1b5eeeb84646322f87dc7f6d166648beac5db5`. The staged disks are `.work/public-up-14/disk.qcow2` (`41ad4aadf1918e1884b1acd51377c6282d0b4d6f66007a409690bffc119fb26b`) and `.work/public-mp-14/disk.qcow2` (`244e4f73a0beb6d0c83a0036574cc943395a9a926e85f1673e2d94c806a278bd`). Each image manifest names its pinned baseline and readback hashes. Disk cache entries incorporate the revision from the installed `C:\xp25\image-revision.txt`. An unreadable or malformed revision disables persistent writes for that selection.
+
+```sh
+python3 vm/quoolai_lab.py --image .work/public-up-14/disk.qcow2 --iso .work/probe-15.iso --output .work/repeat-final-up
+python3 vm/quoolai_lab.py --image .work/public-mp-14/disk.qcow2 --iso .work/probe-15.iso --cpus 2 --output .work/repeat-final-mp
+python3 vm/quoolai_lab.py --image .work/public-up-14/disk.qcow2 --iso .work/probe-15.iso --accel tcg --output .work/repeat-final-tcg
+```
+
+The selection measurement includes scripted mouse input, observer reporting and host scheduling. The resolution scenario took 11.89 s on UP KVM, 4.86 s on MP KVM and 5.46 s on TCG. The frame probe measured 100 windows per theme after 25 warm-up windows. The raw totals below are milliseconds in the single-vCPU guest. A paired broker-disabled benchmark would be needed to isolate the broker's added cost.
+
+| Theme | Create | Non-client paint | Hit test | Process handles before and after |
+| --- | ---: | ---: | ---: | --- |
+| Luna | 78.49 | 178.91 | 2.63 | 34 → 34 |
+| Classic | 26.05 | 182.73 | 0.93 | 29 → 29 |
+| XP25 Aero | 37.15 | 174.00 | 1.18 | 34 → 34 |
+
+These figures cover the probe process and caption operations in `.work/frames-up-13`. The retained earlier `frames-kvm-12` run compared cold and warmed handle counts. The later test measures both and uses the warmed count for repeated-window leak checks.
+
+On UP KVM, `.work/lock-kvm-20` records selection armed in Notepad, Win+L, a visible MSGINA unlock dialog, cancellation on the default desktop and a second help shortcut while locked. After unlocking, F1 displayed the Notepad text-field article, followed by normal shutdown. This run exercised the interactive Winlogon lock path on this image. It does not establish behavior in all third-party credential UIs.

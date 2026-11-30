@@ -1,7 +1,7 @@
 #ifndef QUOOL_CONTEXT_H
 #define QUOOL_CONTEXT_H
 
-#define QUA_BUILD 2
+#define QUA_BUILD 3
 #define QUA_ARTICLE_MAX 4600
 
 typedef enum {
@@ -21,7 +21,7 @@ typedef struct {
     QuaRole role;
     unsigned long control, help_id, version_ms, version_ls, windows_build;
     unsigned long file_identity[5], subitem;
-    char app[80], window_class[80], control_class[80];
+    char app[80], window_class[80], control_class[80], image_revision[128];
 } QuaContext;
 
 typedef struct {
