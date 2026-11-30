@@ -1,5 +1,9 @@
 # Development progress
 
+## Standard controls and broker lifetime, 2026-11-30
+
+The software-emulated XP guest identified the common Open dialog fields, the native Notepad Open command and a fixed-height list row without activating the selection. The revised native application serializes concurrent resident starts. Three matched Luna runs measured window creation, non-client painting and hit testing. [Commands and measurements](quoolai.md)
+
 ## Image-aware help and native frame checks, 2026-11-30
 
 The UP KVM guest verified selection cancellation at Winlogon lock, exclusion on the locked desktop and normal help after unlock. A separate guest identified the stock Open dialog fields, an individual Notepad menu command and an accessible list item. Selecting the command or list item preserved the underlying application state.

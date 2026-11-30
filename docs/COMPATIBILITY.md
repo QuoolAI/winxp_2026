@@ -1,5 +1,9 @@
 # Compatibility matrix
 
+## Standard controls and broker lifetime, 2026-11-30
+
+Revision 29 passed the control-selection suite in the TCG guest `controls-tcg-32` with a verified guest shutdown. `performance-up-29` reached the native timing and single-broker checks before its shutdown failed. Full normal-scenario retries `normal-up-31` and `normal-mp-31` stopped before their assertions when the fixture listener readiness marker was missing. [Release hashes and results](quoolai.md)
+
 The source-kernel desktop milestone passes in the recorded KVM clone, including
 authentication, Explorer/Luna, file/application checks and normal shutdown.
 `Not tested` means no installation, execution or

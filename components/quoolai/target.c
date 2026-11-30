@@ -199,6 +199,24 @@ static QuaRole control_role(HWND window, const char *name)
     return Q_UNKNOWN;
 }
 
+static unsigned long fixed_list_item(HWND list,POINT point)
+{
+    DWORD_PTR hit,count,top,height;
+    RECT rect;
+    unsigned index;
+    if ((GetWindowLongW(list,GWL_STYLE)&(LBS_MULTICOLUMN|LBS_OWNERDRAWVARIABLE)) ||
+        !ScreenToClient(list,&point) || !GetClientRect(list,&rect) || !PtInRect(&rect,point))
+        return 0;
+    if (!SendMessageTimeoutW(list,LB_ITEMFROMPOINT,0,MAKELPARAM(point.x,point.y),SMTO_ABORTIFHUNG,40,&hit) ||
+        HIWORD(hit) || !SendMessageTimeoutW(list,LB_GETCOUNT,0,0,SMTO_ABORTIFHUNG,40,&count) ||
+        !SendMessageTimeoutW(list,LB_GETTOPINDEX,0,0,SMTO_ABORTIFHUNG,40,&top) ||
+        !SendMessageTimeoutW(list,LB_GETITEMHEIGHT,0,0,SMTO_ABORTIFHUNG,40,&height)) return 0;
+    index=LOWORD(hit);
+    if (count>(DWORD_PTR)INT_MAX || top>=count || height==0 || height>32767 || index>=count ||
+        index!=top+(unsigned)point.y/height) return 0;
+    return index+1;
+}
+
 /* Only read version resources from a file under the installed Windows tree. */
 static char *windows_image(char *image)
 {
@@ -273,12 +291,14 @@ static QuaTopic dialog_topic(HWND window, const char *app)
         {"mmc.exe", L"Services", Q_SERVICES},
         {"mmc.exe", L"Device Manager", Q_DEVICES}
     };
-    WCHAR title[96];
+    WCHAR title[96], window_class[32];
     unsigned i;
     if (strcmp(app, "explorer.exe") && strcmp(app, "mmc.exe") &&
         strcmp(app, "control.exe") && strcmp(app, "rundll32.exe")) return Q_GENERAL;
+    if (!GetClassNameW(window,window_class,ARRAYSIZE(window_class)) ||
+        (lstrcmpW(window_class,L"#32770") && lstrcmpW(window_class,L"MMCMainFrame"))) return Q_GENERAL;
     /* Top-level caption is process-independent; never query a control's text or value. */
-    if (!GetWindowTextW(window, title, sizeof title)) return Q_GENERAL;
+    if (!GetWindowTextW(window, title, ARRAYSIZE(title))) return Q_GENERAL;
     for (i = 0; i < sizeof dialogs / sizeof *dialogs; ++i)
         if (!strcmp(app, dialogs[i].app) && !lstrcmpiW(title, dialogs[i].title))
             return dialogs[i].topic;
@@ -345,6 +365,10 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
         !GetClassNameA(item, context->control_class, sizeof context->control_class))
         return FALSE;
     context->role = control_role(item, context->control_class);
+    if (context->role==Q_LIST && !lstrcmpiA(context->control_class,"ListBox")) {
+        context->subitem=fixed_list_item(item,point);
+        if (context->subitem) context->role=Q_LISTITEM;
+    }
     if (root == item) {
         if (context->role == Q_UNKNOWN) context->role = Q_WINDOW;
         if (SendMessageTimeoutW(root, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y),

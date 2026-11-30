@@ -763,6 +763,8 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
 {
     WNDCLASSW wc;
     HWND running;
+    HANDLE owner;
+    DWORD waited,started;
     MSG msg;
     BOOL resident = !lstrcmpW(args, L"--resident");
     BOOL result;
@@ -770,10 +772,22 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     (void)show;
     if (!qua_default_desktop()) return 2;
     if (!wcsncmp(args,L"--inspect-role ",15)) return qua_accessible_role(args+15);
-    running = FindWindowExW(HWND_MESSAGE, NULL, QUA_CLASS, NULL);
-    if (running) {
-        if (!resident) PostMessageW(running, WM_QUOOL_INDEX, 0, 0);
-        return 0;
+    owner=CreateMutexW(NULL,FALSE,L"Local\\XP25.QuoolAI.Instance.1");
+    if (!owner) return 3;
+    started=GetTickCount();
+    for (;;) {
+        running=FindWindowExW(HWND_MESSAGE,NULL,QUA_CLASS,NULL);
+        if (running) {
+            if (!resident) PostMessageW(running,WM_QUOOL_INDEX,0,0);
+            CloseHandle(owner);
+            return 0;
+        }
+        waited=WaitForSingleObject(owner,40);
+        if (waited==WAIT_OBJECT_0 || waited==WAIT_ABANDONED) break;
+        if (waited!=WAIT_TIMEOUT || GetTickCount()-started>=3000) {
+            CloseHandle(owner);
+            return 3;
+        }
     }
     instance = module;
     help_cursor = LoadCursorW(NULL, IDC_HELP);
@@ -812,5 +826,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    ReleaseMutex(owner);
+    CloseHandle(owner);
     return result == -1 ? 5 : 0;
 }

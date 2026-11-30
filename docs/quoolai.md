@@ -205,3 +205,25 @@ The `--controls` scenario in `.work/controls-up-24` exercised the system Open di
 python3 vm/quoolai_lab.py --lock-only --image .work/public-up-14/disk.qcow2 --iso .work/probe-19.iso --output .work/repeat-lock
 python3 vm/quoolai_lab.py --controls --image .work/public-up-14/disk.qcow2 --iso .work/probe-23.iso --output .work/repeat-controls
 ```
+
+## Standard list selection and simultaneous launches, 2026-11-30
+
+Standard fixed-height, single-column ListBox controls now resolve the selected row using bounded numeric Win32 queries. The resolver verifies the client rectangle, top index, height and item count. A hit in empty space cannot become the last row. Other list implementations retain the existing accessibility helper. The property-sheet lookup reads a bounded number of wide characters from selected Windows dialog classes. A session-local mutex serializes simultaneous resident launches.
+
+The public-root QuoolAI executable in both revision 29 installations is `bc4e84f84db135dd9baddc6743b4733a8c1a8ee7424f0e443315d20bde536a60`. UP overlay `public-up-29` is `6aea9273c218ab7c82cdeff71bfea44184c5cc3110e1f36f2cba2db68ea845ea`. MP overlay `public-mp-29` is `b61cc0a062f67517134e3395512bb9b94ad92c26454c3fd13d06f56a505c063c`. All paths are under this worktree's private `.work/`. The TCG run `controls-tcg-32` identified File name and Files of type in the common Open dialog, Open in Notepad's File menu, and the actual list row. Selecting the menu command kept the dialog closed. Selecting the list row preserved the selection. The guest powered down and the disk passed its structural check. The earlier TCG `controls-tcg-25` stopped at the list root.
+
+The Luna UP benchmark `performance-up-29` measured 100 window creations, non-client paints and hit tests per pass. Times below are total milliseconds. The three passes each held 34 test-process handles before and after measurement. The harness stopped the broker and launched two resident processes together. It observed a single broker after relaunch.
+
+| Broker | Creation | Non-client paint | Hit tests |
+| --- | ---: | ---: | ---: |
+| Enabled, first pass | 133.005 | 172.950 | 2.462 |
+| Disabled | 28.964 | 251.617 | 6.740 |
+| Enabled, second pass | 42.227 | 210.963 | 3.302 |
+
+These consecutive samples include warm-up and host scheduling effects. The benchmark reached its native PASS marker, then timed out during Start-menu shutdown. The failure log and the timing samples are retained separately. The guest harness now tries the ACPI power button and requires the recorded guest-shutdown event before accepting shutdown.
+
+```sh
+python3 vm/quoolai_lab.py --controls --accel tcg --image .work/public-up-29/disk.qcow2 --iso .work/probe-32.iso --output .work/repeat-standard-list-tcg
+```
+
+The normal desktop scenario on revision 29 also passed in the software-emulated guest `normal-tcg-31`, including the extra caption button, the existing button, F1, cancellation, offline lookup, generation and cache, registered control article, credential exclusion and clean shutdown. Under KVM UP, `browser-up-33` launched the installed Supermium through its standard XP25Browser restricted-token launcher in a NIC-free guest. Ctrl+Alt+F1 selected a browser region and opened the generic offline article. The observer saw no extra caption button on that custom frame. The browser page and address were excluded from the metadata.

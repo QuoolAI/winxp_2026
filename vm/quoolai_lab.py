@@ -102,6 +102,9 @@ class QuoolLab:
             except RuntimeError as error:
                 if not str(error).startswith('missing '):
                     raise
+        if 'QUOOL_TEST_LAUNCH_KEYS' in self.serial():
+            self.prepare_test_child('ctrl-alt-f10', r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
+            return
         for key in ('esc', 'esc', 'alt-f4'):
             self.ui.key(key)
             try:
@@ -139,7 +142,7 @@ class QuoolLab:
         self.checks['explorer_start_menu_help'] = True
         self.close_article()
         mark = len(self.serial())
-        self.command('control desk.cpl,,4', 'QUOOL_DISPLAY id=1808')
+        self.launch_test_app('ctrl-alt-f2','control desk.cpl,,4','QUOOL_DISPLAY id=1808')
         slider = self.coords(r'QUOOL_DISPLAY id=1808 class=msctls_trackbar32', mark)
         self.shot('02-display-settings')
         start = time.monotonic()
@@ -169,9 +172,13 @@ class QuoolLab:
         self.close_article()
         self.ui.key('alt-f4')
         mark = len(self.serial())
-        self.command(r'D:\quool_probe.exe', 'QUOOL_FIXTURE_READY')
+        self.launch_test_app('ctrl-alt-f3',r'D:\quool_probe.exe','QUOOL_FIXTURE_READY')
         button = self.coords('QUOOL_FIXTURE_BUTTON', mark)
         help_button = self.coords('QUOOL_FIXTURE_HELP', mark)
+        if 'QUOOL_TEST_ACTIVE_TARGETS' in self.serial():
+            self.prepare_test_child('ctrl-alt-f3','QUOOL_BUTTON_ACTIVE')
+            button=self.coords('QUOOL_BUTTON_ACTIVE',mark)
+            help_button=self.coords('QUOOL_CAPTION XP25.QuoolAI.TestFixture',len(self.serial()))
         self.shot('05-existing-caption-button')
         mark = len(self.serial())
         self.click(*help_button)
@@ -207,7 +214,7 @@ class QuoolLab:
         self.checks['escape_and_normal_click_after_cancellation'] = True
         self.ui.key('alt-f4')
         mark = len(self.serial())
-        self.command('notepad.exe', 'QUOOL_NOTEPAD_EDIT')
+        self.launch_test_app('ctrl-alt-f8','notepad.exe','QUOOL_NOTEPAD_EDIT')
         self.shot('06-notepad')
         notepad = self.coords('QUOOL_NOTEPAD_EDIT', mark)
         caption = self.coords('QUOOL_CAPTION Notepad', mark)
@@ -235,14 +242,17 @@ class QuoolLab:
         self.close_article()
         self.ui.key('alt-f4')
         mark = len(self.serial())
-        self.command(r'C:\xp25\quool_lab_probe.exe --registered','QUOOL_REGISTERED_CONTROL_SENT')
+        self.launch_test_app('ctrl-alt-f4',r'C:\xp25\quool_lab_probe.exe --registered','QUOOL_REGISTERED_CONTROL_SENT')
         self.expect(r'QUOOL_ARTICLE title=Fixture validation \| source=Application-provided documentation',mark)
         self.checks['developer_control_article']=True
         self.close_article()
         self.ui.key('alt-f4')
         mark=len(self.serial())
-        self.command(r'D:\quool_probe.exe --credential', 'QUOOL_FIXTURE_READY')
+        self.launch_test_app('ctrl-alt-f5',r'D:\quool_probe.exe --credential','QUOOL_FIXTURE_READY')
         button = self.coords('QUOOL_FIXTURE_BUTTON', mark)
+        if 'QUOOL_TEST_ACTIVE_TARGETS' in self.serial():
+            self.prepare_test_child('ctrl-alt-f5','QUOOL_CREDENTIAL_ACTIVE')
+            button=self.coords('QUOOL_CREDENTIAL_ACTIVE',mark)
         mark = len(self.serial())
         self.ui.key('ctrl-alt-f1')
         self.move(*button)
@@ -305,6 +315,12 @@ class QuoolLab:
                 return self.expect(marker,mark,timeout=12)
             except RuntimeError:
                 if attempt==2: raise
+
+    def launch_test_app(self,key,command,marker):
+        if 'QUOOL_TEST_LAUNCH_KEYS' in self.serial():
+            self.prepare_test_child(key,marker)
+        else:
+            self.command(command,marker)
 
     def lock_session(self):
         from winlogon_screensaver_probe import dialog_present
@@ -384,7 +400,27 @@ class QuoolLab:
         if 'QUOOL_LIST_ACTIVATED' in self.serial()[mark:]:
             raise RuntimeError('inspection changed the list selection')
         self.shot('msaa-list-item')
-        self.checks['msaa_list_item_without_activation']=True
+        self.checks['list_item_without_activation']=True
+        self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
+
+    def browser_case(self):
+        self.expect('QUOOL_WATCH_READY')
+        self.shot('initial-desktop')
+        mark=len(self.serial())
+        self.ui.key('ctrl-alt-f11')
+        match=self.expect(r'QUOOL_SUPERMIUM_FRAME x=(\d+) y=(\d+)',mark,timeout=120)
+        point=int(match[1]),int(match[2])
+        self.shot('supermium-frame')
+        self.checks['supermium_caption_observed']='QUOOL_CAPTION Supermium' in self.serial()[mark:]
+        mark=len(self.serial())
+        self.ui.key('ctrl-alt-f1')
+        self.expect('QUOOL_SELECTION_ARMED',mark)
+        self.move(*point)
+        self.target_outline(point,mark)
+        self.click(*point)
+        result=self.expect(r'QUOOL_ARTICLE title=([^|\r\n]+) \| source=',mark)
+        self.checks['supermium_keyboard_article']=result[1].strip()
+        self.shot('supermium-context')
         self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
 
     def protection(self):
@@ -426,7 +462,7 @@ class QuoolLab:
         return self.checks
 
 
-def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, frame_cases=False, lock_only=False, controls=False):
+def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, frame_cases=False, lock_only=False, controls=False, benchmark=False, browser=False):
     if not output.is_relative_to(ROOT / '.work') or not image.is_relative_to(ROOT / '.work'):
         raise ValueError('this lab requires a private .work candidate and run path')
     manifest = json.loads((image.parent / 'image.json').read_text())
@@ -443,7 +479,7 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         cmd = ['@echo off',r'copy /y D:\quool_probe.exe C:\xp25\quool_lab_probe.exe >nul']
         if not protection_only:
             cmd.append(r'D:\quool_probe.exe '+('--live-config' if model_port else '--mock-config'))
-        observer='--watch-lock' if lock_only else '--watch-controls' if controls else '--watch'
+        observer='--watch-lock' if lock_only else '--watch-controls' if controls or browser else '--watch'
         cmd.append(r'start "" D:\quool_probe.exe '+observer)
         if not model_port and not protection_only:
             cmd.append(r'start "" D:\quool_probe.exe --mock')
@@ -451,6 +487,10 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
             for change in (f'apply {av.LUNA} NormalColor NormalSize','classic',f'apply {av.STYLE} Aero NormalSize'):
                 cmd.extend([r'start "" /wait D:\aero_probe.exe '+change, 'ping -n 3 127.0.0.1 >nul',
                             r'start "" /wait D:\quool_probe.exe --frame-cases'])
+        if benchmark:
+            cmd.extend([r'start "" C:\WINDOWS\QuoolAI.exe --resident',
+                        r'start "" /wait D:\aero_probe.exe apply '+av.LUNA+' NormalColor NormalSize',
+                        r'start "" /wait D:\quool_probe.exe --compare-broker'])
         if protection_only:
             cmd.append(r'start "" D:\aero_probe.exe watch-display')
         bootstrap.write_bytes(('\r\n'.join(cmd)+'\r\n').encode('ascii'))
@@ -473,7 +513,7 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         inputs = {'command': command, 'image': str(image), 'image_sha256': manifest['disk_sha256'],
                   'iso_sha256': av.sha(iso), 'harness_sha256': av.sha(Path(__file__)),
                   'protection_only': protection_only, 'lock_only': lock_only, 'controls': controls,
-                  'frame_cases': frame_cases}
+                  'frame_cases': frame_cases,'benchmark':benchmark,'browser':browser}
         (output / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
         subprocess.run(command, check=True)
         scale = 2 if accel == 'tcg' else 1
@@ -483,6 +523,17 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
             try:
                 if lock_only:
                     lab.lock_session()
+                elif browser:
+                    lab.browser_case()
+                elif benchmark:
+                    lab.expect('QUOOL_BENCH_COMPARE=PASS',timeout=160)
+                    rows='\n'.join(row for row in lab.serial().splitlines() if
+                                   row.startswith(('QUOOL_BENCH_STATE=','QUOOL_FRAME_BENCH ')))
+                    groups=re.findall(r'QUOOL_BENCH_STATE=(on|off)\s+QUOOL_FRAME_BENCH ([^\n]+)',rows)
+                    if len(groups)!=3 or [state for state,_ in groups]!=['on','off','on']:
+                        raise RuntimeError('missing matched benchmark rows')
+                    lab.checks['frame_timings']=[dict(state=state,**{k:int(v) for k,v in re.findall(
+                        r'([a-z_]+)=(\d+)',row)}) for state,row in groups]
                 elif controls:
                     lab.controls()
                 elif frame_cases:
@@ -493,7 +544,20 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
                     lab.protection()
                 else:
                     lab.scenario()
-                pinball.power_off(lab.ui)
+                # The guest handles the ACPI power button. Require the same guest-origin
+                # shutdown event as the interactive fallback, including on timing runs.
+                qmp.call('system_powerdown')
+                deadline = time.monotonic() + 35 * scale
+                powered_off = False
+                while time.monotonic() < deadline:
+                    qmp.call('query-status')
+                    powered_off = any(av.session.shutdown_event(output, event) for event in qmp.events)
+                    qmp.events.clear()
+                    if powered_off:
+                        break
+                    time.sleep(1)
+                if not powered_off:
+                    pinball.power_off(lab.ui)
                 lab.checks['guest_shutdown'] = True
                 qmp.call('quit')
             finally:
@@ -518,6 +582,8 @@ if __name__ == '__main__':
     p.add_argument('--frame-cases',action='store_true')
     p.add_argument('--lock-only', action='store_true')
     p.add_argument('--controls', action='store_true')
+    p.add_argument('--benchmark', action='store_true')
+    p.add_argument('--browser',action='store_true')
     args = p.parse_args()
     run_lab(args.image.resolve(), args.iso.resolve(), args.output.resolve(), args.cpus, args.accel,
-            args.protection_only, args.model_port, args.frame_cases, args.lock_only, args.controls)
+            args.protection_only, args.model_port, args.frame_cases, args.lock_only, args.controls,args.benchmark,args.browser)

@@ -171,3 +171,46 @@ int quool_frame_cases(void)
     line(ok ? "QUOOL_FRAME_MATRIX=PASS\r\n" : "QUOOL_FRAME_MATRIX=FAIL\r\n");
     return ok ? 0 : 1;
 }
+
+/* Disposable guest comparison. Use each copy of the same native benchmark in
+   the same desktop/theme. Closing a message-only broker follows WM_DESTROY. */
+int quool_compare_broker(void)
+{
+    STARTUPINFOW si;
+    PROCESS_INFORMATION child;
+    WCHAR exe[MAX_PATH], args[32];
+    DWORD start;
+    HWND broker;
+    unsigned i,j;
+    BOOL ok=TRUE;
+    UINT length=GetWindowsDirectoryW(exe,MAX_PATH);
+    if (!length || length>MAX_PATH-14) return 1;
+    lstrcatW(exe,L"\\QuoolAI.exe");
+    for (i=0;i<3;++i) {
+        broker=FindWindowExW(HWND_MESSAGE,NULL,L"XP25.QuoolAI.Broker.1",NULL);
+        if ((broker!=NULL)!=(i!=1) || (broker && FindWindowExW(HWND_MESSAGE,broker,L"XP25.QuoolAI.Broker.1",NULL))) {
+            line("QUOOL_BENCH_UNEXPECTED_BROKER_COUNT\r\n"); return 1;
+        }
+        line(i==1 ? "QUOOL_BENCH_STATE=off\r\n" : "QUOOL_BENCH_STATE=on\r\n");
+        if (!benchmark()) ok=FALSE;
+        if (i==0) {
+            if (!PostMessageW(broker,WM_CLOSE,0,0)) return 1;
+        } else if (i==1) {
+            ZeroMemory(&si,sizeof si);
+            si.cb=sizeof si;
+            for (j=0;j<2;++j) {
+                lstrcpyW(args,L"QuoolAI.exe --resident");
+                if (!CreateProcessW(exe,args,NULL,NULL,FALSE,0,NULL,NULL,&si,&child)) return 1;
+                CloseHandle(child.hThread);
+                CloseHandle(child.hProcess);
+            }
+        } else break;
+        start=GetTickCount();
+        do {
+            Sleep(100);
+            broker=FindWindowExW(HWND_MESSAGE,NULL,L"XP25.QuoolAI.Broker.1",NULL);
+        } while ((broker!=NULL)!=(i==1) && GetTickCount()-start<15000);
+    }
+    line(ok ? "QUOOL_BENCH_COMPARE=PASS\r\n" : "QUOOL_BENCH_COMPARE=FAIL\r\n");
+    return ok ? 0 : 1;
+}

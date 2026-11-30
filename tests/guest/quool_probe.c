@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include "../../components/quoolai/integration.h"
 
 static void emit(const char *line)
@@ -61,7 +62,7 @@ static void mock_server(void)
     const char response[] = "{\"choices\":[{\"message\":{\"content\":\"Verified test response for Windows help.\"}}]}";
     WSADATA data;
     SOCKET server, client;
-    HANDLE received;
+    HANDLE ready = NULL, received;
     struct sockaddr_in addr;
     char input[8192], answer[512], *body, *length;
     int bytes, n, content_length, total;
@@ -79,6 +80,7 @@ static void mock_server(void)
     addr.sin_port = htons(11434);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(server, (struct sockaddr *)&addr, sizeof addr) || listen(server, 2)) goto close_server;
+    ready = CreateEventW(NULL, TRUE, TRUE, L"XP25.QuoolAI.TestListener");
     emit("QUOOL_MOCK_READY\r\n");
     while ((client = accept(server, NULL, NULL)) != INVALID_SOCKET) {
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof timeout);
@@ -109,6 +111,7 @@ static void mock_server(void)
         closesocket(client);
     }
 close_server:
+    if (ready) CloseHandle(ready);
     closesocket(server);
 cleanup:
     WSACleanup();
@@ -169,33 +172,45 @@ static BOOL CALLBACK activate_probe_child(HWND w, LPARAM process)
     return TRUE;
 }
 
-static void prepare_child(BOOL list)
+static void prepare_child(unsigned id)
 {
-    static DWORD pids[2];
-    PROCESS_INFORMATION child;
+    static PROCESS_INFORMATION children[9];
+    static const WCHAR *const programs[]={NULL,L"notepad.exe",L"C:\\xp25\\quool_lab_probe.exe",NULL,
+        L"control.exe",L"D:\\quool_probe.exe",L"C:\\xp25\\quool_lab_probe.exe",L"D:\\quool_probe.exe",
+        L"C:\\Program Files\\XP25Browser\\XP25Browser.exe"};
+    static const WCHAR *const arguments[]={NULL,L"",L" --list-items",NULL,L" desk.cpl,,4",L"",L" --registered",L" --credential",
+        L""};
+    PROCESS_INFORMATION *child;
     STARTUPINFOW startup;
     WCHAR path[MAX_PATH], args[MAX_PATH+32];
-    if (pids[list]) {
-        EnumWindows(activate_probe_child,(LPARAM)pids[list]);
-        return;
+    HWND existing;
+    if (id>=ARRAYSIZE(programs) || !programs[id]) return;
+    child=children+id;
+    if (id==4 && (existing=FindWindowW(L"#32770",L"Display Properties"))!=NULL) {
+        ShowWindow(existing,SW_RESTORE); SetForegroundWindow(existing); return;
     }
-    if (list) {
-        lstrcpyW(path,L"C:\\xp25\\quool_lab_probe.exe");
-        lstrcpyW(args,L"quool_lab_probe.exe --list-items");
+    if (child->hProcess) {
+        if (WaitForSingleObject(child->hProcess,0)==WAIT_TIMEOUT) {
+            EnumWindows(activate_probe_child,(LPARAM)child->dwProcessId);
+            return;
+        }
+        CloseHandle(child->hProcess);
+        child->hProcess=NULL;
+    }
+    if (wcschr(programs[id],L':')) {
+        lstrcpyW(path,programs[id]);
     } else {
         UINT n=GetSystemDirectoryW(path,MAX_PATH);
         if (!n || n>MAX_PATH-16) return;
-        lstrcatW(path,L"\\notepad.exe");
-        lstrcpyW(args,L"notepad.exe");
+        lstrcatW(path,L"\\"); lstrcatW(path,programs[id]);
     }
+    wsprintfW(args,L"\"%s\"%s",path,arguments[id]);
     ZeroMemory(&startup,sizeof startup);
     startup.cb=sizeof startup;
-    if (CreateProcessW(path,args,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) {
-        pids[list]=child.dwProcessId;
-        WaitForInputIdle(child.hProcess,5000);
-        EnumWindows(activate_probe_child,(LPARAM)child.dwProcessId);
-        CloseHandle(child.hThread);
-        CloseHandle(child.hProcess);
+    if (CreateProcessW(path,args,NULL,NULL,FALSE,0,NULL,NULL,&startup,child)) {
+        WaitForInputIdle(child->hProcess,5000);
+        EnumWindows(activate_probe_child,(LPARAM)child->dwProcessId);
+        CloseHandle(child->hThread);
     }
 }
 
@@ -207,21 +222,28 @@ static void watch(BOOL lock_test, BOOL controls_test)
     PROCESS_MEMORY_COUNTERS memory;
     DWORD pid, handles;
     BOOL shown = FALSE, highlighted = FALSE, visible;
-    DWORD last_display = 0;
+    DWORD last_display = 0, last_listener = 0;
     DWORD last_lock = 0, last_file = 0;
-    DWORD last_menu=0;
+    DWORD last_menu=0,last_browser=0,last_wizard=0,last_fixture=0;
     unsigned requests = 0;
     HANDLE received = NULL;
     RECT rect, previous_rect;
     HWND previous_foreground = NULL, selected = NULL;
     HANDLE unique = CreateMutexW(NULL, FALSE, L"XP25.QuoolAI.TestObserver");
     if (!unique || GetLastError() == ERROR_ALREADY_EXISTS) return;
-    if (lock_test || controls_test) {
+    {
         if (!RegisterHotKey(NULL,1,MOD_CONTROL|MOD_ALT,VK_F8) ||
             !RegisterHotKey(NULL,2,MOD_CONTROL|MOD_ALT,VK_F9) ||
-            !RegisterHotKey(NULL,3,MOD_CONTROL|MOD_ALT,VK_F10)) return;
+            !RegisterHotKey(NULL,3,MOD_CONTROL|MOD_ALT,VK_F10) ||
+            !RegisterHotKey(NULL,4,MOD_CONTROL|MOD_ALT,VK_F2) ||
+            !RegisterHotKey(NULL,5,MOD_CONTROL|MOD_ALT,VK_F3) ||
+            !RegisterHotKey(NULL,6,MOD_CONTROL|MOD_ALT,VK_F4) ||
+            !RegisterHotKey(NULL,7,MOD_CONTROL|MOD_ALT,VK_F5) ||
+            !RegisterHotKey(NULL,8,MOD_CONTROL|MOD_ALT,VK_F11)) return;
     }
     SetRectEmpty(&previous_rect);
+    emit("QUOOL_TEST_LAUNCH_KEYS\r\n");
+    emit("QUOOL_TEST_ACTIVE_TARGETS\r\n");
     emit("QUOOL_WATCH_READY\r\n");
     for (;;) {
         MSG msg;
@@ -231,7 +253,7 @@ static void watch(BOOL lock_test, BOOL controls_test)
                 if (popup && GetDlgItem(popup,200) && GetDlgItem(popup,207) && IsWindowVisible(popup))
                     PostMessageW(popup,WM_CLOSE,0,0);
                 else emit("QUOOL_TEST_POPUP_CLOSED\r\n");
-            } else prepare_child(msg.wParam==2);
+            } else prepare_child((unsigned)msg.wParam);
         }
         HWND broker = FindWindowExW(HWND_MESSAGE, NULL, L"XP25.QuoolAI.Broker.1", NULL);
         HWND selection = broker ? (HWND)GetPropW(broker, L"XP25.QuoolAI.Selection") : NULL;
@@ -292,6 +314,38 @@ static void watch(BOOL lock_test, BOOL controls_test)
         highlighted = visible;
         foreground = GetForegroundWindow();
         visible = foreground && GetClassNameA(foreground, window_class, sizeof window_class);
+        if (visible && !strcmp(window_class,"#32770") && GetTickCount()-last_wizard>1500 &&
+            GetWindowTextA(foreground,title,sizeof title) && !strcmp(title,"Found New Hardware Wizard")) {
+            HWND cancel=GetDlgItem(foreground,IDCANCEL);
+            char cls[16];
+            if (cancel && IsWindowVisible(cancel) && IsWindowEnabled(cancel) &&
+                GetClassNameA(cancel,cls,sizeof cls) && !lstrcmpiA(cls,"Button")) {
+                PostMessageW(foreground,WM_COMMAND,MAKEWPARAM(IDCANCEL,BN_CLICKED),(LPARAM)cancel);
+                emit("QUOOL_LAB_DISMISSED_HARDWARE_WIZARD\r\n");
+                last_wizard=GetTickCount();
+            }
+        }
+        if (visible && !strcmp(window_class,"XP25.QuoolAI.TestFixture") && GetTickCount()-last_fixture>700) {
+            BOOL secret=(GetWindowLongW(GetDlgItem(foreground,42),GWL_STYLE)&ES_PASSWORD)!=0;
+            report_position(GetDlgItem(foreground,41),secret ? "QUOOL_CREDENTIAL_ACTIVE" : "QUOOL_BUTTON_ACTIVE");
+            last_fixture=GetTickCount();
+        }
+        if (controls_test && visible && !strncmp(window_class,"Chrome_WidgetWin_",16) && GetTickCount()-last_browser>=900) {
+            WCHAR image[512];
+            DWORD n;
+            GetWindowThreadProcessId(foreground,&pid);
+            process=OpenProcess(PROCESS_QUERY_INFORMATION,FALSE,pid);
+            if (process) {
+                static const WCHAR suffix[]=L"\\Supermium\\chrome.exe";
+                n=GetProcessImageFileNameW(process,image,ARRAYSIZE(image));
+                if (n>=ARRAYSIZE(suffix)-1 && n<ARRAYSIZE(image) && !_wcsicmp(image+n-(ARRAYSIZE(suffix)-1),suffix)) {
+                    report_position(foreground,"QUOOL_SUPERMIUM_FRAME");
+                    caption_position(foreground,"Supermium");
+                }
+                CloseHandle(process);
+            }
+            last_browser=GetTickCount();
+        }
         if (visible && !strcmp(window_class,"#32770") && GetTickCount()-last_file>=1000 &&
             GetDlgItem(foreground,cmb1) && GetWindowTextA(foreground,title,sizeof title) && !strcmp(title,"Open")) {
             HWND filename=GetDlgItem(foreground,cmb13);
@@ -330,6 +384,15 @@ static void watch(BOOL lock_test, BOOL controls_test)
             last_display = GetTickCount();
         }
         if (!visible) last_display = 0;
+        if (!requests && GetTickCount() - last_listener >= 4000) {
+            HANDLE ready = OpenEventW(SYNCHRONIZE, FALSE, L"XP25.QuoolAI.TestListener");
+            if (ready) {
+                if (WaitForSingleObject(ready, 0) == WAIT_OBJECT_0)
+                    emit("QUOOL_MOCK_READY\r\n");
+                CloseHandle(ready);
+            }
+            last_listener = GetTickCount();
+        }
         if (!received)
             received = OpenSemaphoreW(SYNCHRONIZE, FALSE, L"XP25.QuoolAI.TestRequests");
         if (received) {
@@ -441,6 +504,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
     if (!lstrcmpW(args,L"--frame-cases")) {
         extern int quool_frame_cases(void);
         return quool_frame_cases();
+    }
+    if (!lstrcmpW(args,L"--compare-broker")) {
+        extern int quool_compare_broker(void);
+        return quool_compare_broker();
     }
     if (!lstrcmpW(args, L"--off-desktop")) return off_desktop();
     if (!lstrcmpW(args, L"--watch") || !lstrcmpW(args,L"--watch-lock") || !lstrcmpW(args,L"--watch-controls")) {
