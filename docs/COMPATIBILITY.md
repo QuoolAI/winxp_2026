@@ -14,6 +14,8 @@ and hardware support must cite an image hash, exact version, environment and log
 | XP MP KVM, final-13 | `combined-test-mp-13` verified native enrollment, containment via a deterministic model, Undo, both history entries, incident outcome and shutdown. |
 | XP UP TCG, final-13 | `combined-test-tcg-13` recorded six native workloads, the monitoring self-test, both Control Panel surfaces and shutdown. |
 | Repaired XP UP KVM, final-13 | `recovery-13` verified both the restored and damaged bytes. `recovered-boot-13` then verified logon, the native agent, Control Panel status, Health and Updates, and shutdown. |
+| Standalone XP and analyst KVM | `paired-13` and `paired-14` booted independent images, exchanged authenticated observations and shut down both guests. The local model missed the positive startup-policy replay in each run. |
+| Sensor collection | `perf-up-14`, `perf-mp-14`, and `perf-tcg-14` recorded native capture durations, memory and handle counts. See the DoctorAI measurements for the limits of these runs. |
 
 | Evidence directory under `.work/doctorai/` | Result |
 | --- | --- |

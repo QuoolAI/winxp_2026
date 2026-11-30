@@ -2,6 +2,8 @@
 
 ## Native history, live model evaluation and recovery, 2026-11-30
 
+The standalone combined image passed sector comparison, QCOW2 validation and paired-model boot. An independent build reproduced all five native PE files. Local incident analysis now keeps machine-wide counters out of the evidence used for an enrolled-entry containment decision. A live rerun recorded another missed positive case. The offline recovery tool preserves changed bytes in a separate evidence file. Native capture timings are available on all three guest configurations.
+
 A private XP guest sent observations to a separate DoctorAI KVM server running local inference over authenticated TLS. Six controlled benign workloads received benign verdicts. A replay of an enrolled startup-policy violation received a suspicious verdict and no containment. A separate MP run with a deterministic verdict verified exact Undo and the native incident-history rows. A recovered agent booted in a fresh UP guest and passed its native self-test and Security Center checks. [DoctorAI build and measurements](doctorai.md)
 
 ## Verified containment and recovery, 2026-11-30

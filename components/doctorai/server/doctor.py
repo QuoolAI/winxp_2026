@@ -102,11 +102,14 @@ class Model:
     def assess(self, observation, feedback):
         if not self.url:
             return unavailable('No model is configured.')
-        evidence = {key: {'count': count, 'meaning': SIGNALS[key]}
-                    for key, count in observation['signals'].items() if count}
         policy = observation.get('policy_id')
         if policy:
-            evidence.update({k: {'count': 1, 'meaning': v} for k,v in POLICY_SIGNALS.items()})
+            # The stored sample also contains whole-machine counters. They have no
+            # causal link to this entry and must not be cited to justify changing it.
+            evidence = {k: {'count': 1, 'meaning': v} for k,v in POLICY_SIGNALS.items()}
+        else:
+            evidence = {key: {'count': count, 'meaning': SIGNALS[key]}
+                        for key, count in observation['signals'].items() if count}
         if not evidence:
             return unavailable('The sample contains no positive observations.')
         fields = {
@@ -120,8 +123,9 @@ class Model:
             'max_tokens': 480,
             'messages': [
                 {'role': 'system', 'content': PROMPT + (
-                    ' The three policy observations refer to the same entry and record an explicit owner decision. '
-                    'Judge the repeated unauthorized startup change. Its writer and program intent are unknown.'
+                    ' This case concerns one startup entry. The recorded owner decision, reappearance and '
+                    'confirmation refer to that entry. Assess the observed behavior. Its writer, method and '
+                    'program intent are unknown. Explain what the evidence establishes and what remains uncertain.'
                     if policy else '')},
                 {'role': 'user', 'content': json.dumps({
                     'seconds': observation['seconds'], 'sensors': observation['sensors'],

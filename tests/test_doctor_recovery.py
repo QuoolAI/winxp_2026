@@ -29,12 +29,15 @@ def exercise(reference,out):
         r=recover(reference,damaged,before,out/'repair',['DoctorAI.exe'],None)
         c=r['components']['DoctorAI.exe']
         assert c['restored'] and c['previous']==sha(fixture)
+        evidence=out/'repair'/c['evidence']
+        assert evidence.read_bytes()==fixture.read_bytes() and not evidence.stat().st_mode&0o377
         assert c['readback']==json.loads((reference.parent/'image.json').read_text())['files']['DoctorAI.exe']
         with lab.partition(damaged,False) as part:
             assert digest(lab.run(['ntfscat',part,target]))==sha(fixture)
         assert sha(damaged)==before
         (out/'verified.json').write_text(json.dumps({'repair_readback':True,'original_evidence_verified':True,
-            'undo_by_selecting_previous_image':True,'repaired_disk_sha256':r['disk_sha256']},indent=2)+'\n')
+            'undo_by_selecting_previous_image':True,'isolated_prior_bytes':sha(evidence),
+            'repaired_disk_sha256':r['disk_sha256']},indent=2)+'\n')
     finally:
         os.chdir(original)
 

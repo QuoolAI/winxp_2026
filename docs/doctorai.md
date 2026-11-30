@@ -3,8 +3,8 @@
 DoctorAI is an independent NT 5.1 x86 monitor and analysis service. The preview
 provides an XP Control Panel entry, evidence collection and transport, a
 dedicated KVM analysis guest, incident review, and local reversible isolation
-of staged artifacts. The dashboard reports the availability of each sensor
-and the absence of automatic enforcement.
+of staged artifacts. The dashboard reports sensor availability, analyst connectivity
+and the state of any startup entry the user enrolled for reversible containment.
 
 ## XP25 monitoring and status
 
@@ -18,7 +18,7 @@ up to 30 observations.
 | Source | Evidence and boundaries |
 | --- | --- |
 | Toolhelp process snapshot | Counts observed PID appearances and disappearances. Short-lived or reused PIDs can be missed. Counters do not establish identity or authorization. |
-| Current user's Run key | Registry notifications indicate activity on that key. Notifications may coalesce. The monitor leaves startup values and other users' hives alone. |
+| Current user's Run key | Registry notifications indicate activity on that key. Notifications may coalesce. An explicitly enrolled value can be contained and restored under the same user's token. |
 | Protected system files | Count of changes in presence, size, or last-write timestamp for ntdll, USER32, win32k, and Winlogon. This is metadata, with no integrity verdict or writer attribution. |
 | Security event log | When the caller can access it, reads bounded batches of future records and counts audit policy changes, service installation attempts, privileged operations, user-right assignment, and audit gaps. Coverage depends on audit policy and log access. |
 
@@ -29,8 +29,8 @@ successful attack. [Microsoft event monitoring reference](https://learn.microsof
 
 The existing XP25 Security Center replacement lives under `components/merlin/cpl`
 and `components/merlin/app/install.c`. DoctorAI has its own native applet
-and retains that applet, its alert policy, and the system protection services.
-Consolidated status and notification integration remain open.
+and exposes its current heartbeat and protection status in the derived Health
+and Updates applet. The original applet is backed up during image preparation.
 
 ## Evidence transport and analysis
 
@@ -63,9 +63,10 @@ recorded as insufficient evidence. [OpenAI model reference](https://developers.o
 
 The model supplies the proposed verdict and explanation. The service checks
 that cited signals actually occurred. It presents a proposed malicious
-verdict as suspicious in this preview because the collected events lack
-actor attribution and evidence of authorization. The API exposes review
-actions and the dashboard reports automatic enforcement unavailable.
+verdict on aggregate observations as suspicious because those observations lack
+actor attribution and evidence of authorization. An enrolled startup entry
+has its own narrow corroboration and containment path. The registry and native
+history provide the local outcome.
 Administrative, modding, debugging, unsigned, and key-generation software
 categories carry no classification weight.
 
@@ -77,11 +78,12 @@ python3 components/doctorai/server/doctorctl.py --server https://doctor.example 
 python3 components/doctorai/server/doctorctl.py --server https://doctor.example feedback 123 expected_activity
 ```
 
-Owner feedback is counted in future model requests for that owner. It offers
-case review rather than application-level exceptions. The relay uses the same
+Owner feedback is counted in future model requests for that owner. The
+review client can add or remove an exception for the specific enrolled
+entry associated with an incident. The relay uses the same
 server and token settings and prints an incident receipt after each submission.
-Its initial implementation stops on a failed request. Queueing, reconnection,
-and end-to-end guest status acknowledgments remain open.
+A tagged submission supports bounded retries and idempotent receipts. The guest
+checks the correlation ID before acknowledging a containment outcome.
 
 ## Reversible local review
 
@@ -92,9 +94,10 @@ location after local confirmation. Use `DoctorAI.exe --isolate <id>` or
 case ID. The move is same-volume, rejects reparse artifacts, and refuses
 to overwrite the destination. The native fixture verifies restore by reading
 the original bytes back. This protects review artifacts separately from the
-running program or its installation. Autonomous process containment, cleanup
-of real persistence, system repair and MerlinAI repair requests are outside
-this preview.
+running program or its installation. Automatic containment covers the enrolled
+startup entry. The offline recovery tool repairs selected components in a
+fresh engineering overlay. General live process isolation and a MerlinAI repair
+submission remain outside verified coverage.
 
 ## Reproduction
 
@@ -210,3 +213,23 @@ python3 vm/doctorai_lab.py --image .work/doctorai/repeat-recovery-13/repair/disk
 ```
 
 The standalone disk at `.work/doctorai/standalone-up-13/disk.qcow2` occupies 3,747,938,304 bytes and has SHA-256 `97867e80f3e073ab49a432db9302e225e72c9fac3af7b9f249dafc203cd9d48a`. Its 32 GiB of guest sectors compared equal to the installation overlay. The QCOW2 consistency check found no errors. The second build in `repro-pinned-13` reproduced all five PE files byte for byte in a different directory. The server seed contains owner credentials and is private.
+
+The standalone XP disk booted and communicated with the dedicated KVM analyst in `paired-13` and `paired-14`. Both guests shut down in each run. In the latter run, startup-policy cases sent the model only observations about the enrolled entry. The server retained the surrounding machine activity as incident evidence. All six benign cases again received benign verdicts. The small local model also classified the confirmed startup-policy replay as benign. The earlier broad input gave suspicious for the same replay. Neither verdict authorized containment. This model has missed the positive case on every recorded live run. Host and guest verdict-fixture runs independently verify the containment implementation.
+
+The provider can assess only signals available to the agent. An application's category, a changing process count and an aggregate network event cannot identify which executable wrote a startup entry. The COM2 transport binds one configured analyst owner to a VM serial socket. Server tests verify separate owners with distinct credentials. A shared Windows login or serial channel does not provide separate authenticated Windows-user identities.
+
+The native sensor benchmark warms up eight captures and measures 64 more using the production collection code. There is a 20 ms pause between captures. The guest's high-resolution counter measures time spent inside the capture. Process CPU time uses the guest scheduler's lower-resolution accounting. Each test process held 36 handles before and after, with the same working set at both observations.
+
+| Guest and evidence under `.work/doctorai/` | Median capture | 95th percentile | Maximum | Warmed working set |
+| --- | ---: | ---: | ---: | ---: |
+| KVM UP, `perf-up-14` | 0.77 ms | 5.47 ms | 10.19 ms | 2,801,664 bytes |
+| KVM MP, `perf-mp-14` | 2.02 ms | 2.91 ms | 3.18 ms | 2,830,336 bytes |
+| TCG UP, `perf-tcg-14` | 12.96 ms | 28.91 ms | 54.09 ms | 2,801,664 bytes |
+
+The scheduler reported 0 ms of process CPU time in both short KVM runs and 421 ms in TCG. The measurements cover capture routines in an instrumented process. They exclude model latency and do not establish zero overhead or long-run memory behavior.
+
+```sh
+python3 vm/doctorai_lab.py --image .work/doctorai/combined-mp-13/disk.qcow2 --cpus 2 --corpus-probe .work/doctorai/profiler-14/doctor_corpus.exe --performance --output .work/doctorai/repeat-performance-mp
+```
+
+Offline repair preserves changed component bytes in a private, non-executable evidence file before restoring the selected component. Each input read has a 16 MiB limit. The repair manifest records the original, known-good and restored hashes. The recovery fixture verified the prior bytes in both the evidence directory and the damaged disk, including a standalone reference in `standalone-recovery-14` and a layered reference in `bounded-recovery-15`.

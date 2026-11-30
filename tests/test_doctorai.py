@@ -117,6 +117,9 @@ class DoctorTests(unittest.TestCase):
                                 'explanation':'The previously disabled startup entry returned.','next_step':'review'}
                 result=model.assess(obs,{})
                 self.assertEqual(result['automatic_action'],'disable_enrolled_startup')
+                model_input=json.loads(fixture.request_body['messages'][1]['content'])
+                self.assertEqual(set(model_input['observations']),set(POLICY_SIGNALS))
+                self.assertIn('process_start',obs['signals'])
                 self.assertEqual(acknowledgment(nonce,{'id':9,'assessment':result},obs),
                     b'D1 '+nonce+b' 9 malicious responded disable:'+case.encode()+b'\n')
                 with self.assertRaises(ValueError):

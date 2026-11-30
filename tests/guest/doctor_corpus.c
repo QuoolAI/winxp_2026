@@ -4,6 +4,7 @@
 #include "../../components/doctorai/agent.c"
 #undef wWinMain
 #include <winsvc.h>
+#include <psapi.h>
 
 static const WCHAR *const cases[]={L"key_utility",L"game_mod_editor",L"unsigned_program",
                                   L"admin_inventory",L"debug_output",L"temporary_registry_change"};
@@ -93,6 +94,64 @@ static BOOL observe_case(unsigned c)
     return ok;
 }
 
+static int compare_ticks(const void *a,const void *b)
+{
+    LONGLONG left=*(const LONGLONG *)a, right=*(const LONGLONG *)b;
+    return left<right ? -1 : left>right;
+}
+
+static BOOL resources(HANDLE process,DWORD *handles,DWORD *working_set,ULONGLONG *cpu)
+{
+    FILETIME created,ended,kernel,user;
+    ULARGE_INTEGER k,u;
+    PROCESS_MEMORY_COUNTERS mem;
+    mem.cb=sizeof mem;
+    if (!GetProcessTimes(process,&created,&ended,&kernel,&user) ||
+        !GetProcessHandleCount(process,handles) || !GetProcessMemoryInfo(process,&mem,sizeof mem)) return FALSE;
+    k.LowPart=kernel.dwLowDateTime; k.HighPart=kernel.dwHighDateTime;
+    u.LowPart=user.dwLowDateTime; u.HighPart=user.dwHighDateTime;
+    *cpu=k.QuadPart+u.QuadPart;
+    *working_set=(DWORD)mem.WorkingSetSize;
+    return TRUE;
+}
+
+static BOOL benchmark(void)
+{
+    Monitor monitor;
+    Observation sample;
+    LARGE_INTEGER frequency,before,after;
+    LONGLONG ticks[64];
+    DWORD h0,h1,w0,w1,elapsed,started;
+    ULONGLONG cpu0,cpu1;
+    unsigned i;
+    char line[512];
+    BOOL ok=FALSE;
+    ZeroMemory(&monitor,sizeof monitor);
+    if (!QueryPerformanceFrequency(&frequency) || !frequency.QuadPart) return FALSE;
+    for (i=0;i<8;++i) capture(&monitor,&sample,run_key);
+    if (!resources(GetCurrentProcess(),&h0,&w0,&cpu0)) goto done;
+    started=GetTickCount();
+    for (i=0;i<ARRAYSIZE(ticks);++i) {
+        if (!QueryPerformanceCounter(&before)) goto done;
+        capture(&monitor,&sample,run_key);
+        if (!QueryPerformanceCounter(&after) || after.QuadPart<before.QuadPart) goto done;
+        ticks[i]=(after.QuadPart-before.QuadPart)*1000000/frequency.QuadPart;
+        Sleep(20);
+    }
+    elapsed=GetTickCount()-started;
+    if (!resources(GetCurrentProcess(),&h1,&w1,&cpu1)) goto done;
+    qsort(ticks,ARRAYSIZE(ticks),sizeof *ticks,compare_ticks);
+    sprintf(line,"DOCTORAI_PERFORMANCE {\"captures\":64,\"p50_us\":%lu,\"p95_us\":%lu,\"max_us\":%lu,"
+            "\"working_set_before\":%lu,\"working_set_after\":%lu,\"handles_before\":%lu,\"handles_after\":%lu,"
+            "\"process_cpu_ms\":%lu,\"elapsed_ms\":%lu}\r\n",(DWORD)ticks[31],(DWORD)ticks[60],(DWORD)ticks[63],
+            w0,w1,h0,h1,(DWORD)((cpu1-cpu0)/10000),elapsed);
+    serial(line);
+    ok=TRUE;
+done:
+    release_monitor(&monitor);
+    return ok;
+}
+
 int WINAPI wWinMain(HINSTANCE module,HINSTANCE previous,LPWSTR args,int show)
 {
     HKEY fixture;
@@ -100,6 +159,7 @@ int WINAPI wWinMain(HINSTANCE module,HINSTANCE previous,LPWSTR args,int show)
     unsigned i;
     BOOL ok=TRUE;
     (void)module; (void)previous; (void)show;
+    if (!lstrcmpW(args,L"--benchmark")) return benchmark() ? 0 : 1;
     if (!wcsncmp(args,L"--benign ",9) && args[9]>=L'0' && args[9]<L'0'+(int)ARRAYSIZE(cases) && !args[10]) {
         ok=workload(args[9]-L'0');
         return ok ? 0 : 1;

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 from install_branding_overlay import lab, sha
+from doctorai_image import NATIVE
 
 ROOT=Path(__file__).resolve().parents[1]
 COMPONENTS=('ntdll.dll','user32.dll','win32k.sys','winlogon.exe','DoctorAI.exe')
@@ -14,6 +15,20 @@ COMPONENTS=('ntdll.dll','user32.dll','win32k.sys','winlogon.exe','DoctorAI.exe')
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+def read_component(device,target):
+    command=['ntfscat',str(device),target]
+    with Path('recovery-read.log').open('ab') as errors:
+        with subprocess.Popen(command,stdout=subprocess.PIPE,stderr=errors) as child:
+            data=child.stdout.read(16*1024*1024+1)
+            oversized=len(data)>16*1024*1024
+            if oversized: child.terminate()
+            child.stdout.close()
+            status=child.wait()
+    lab.record({'argv':command,'rc':status,'bytes_read':len(data)})
+    if oversized: raise ValueError('protected component exceeds the 16 MiB recovery limit')
+    if status: raise RuntimeError('could not read '+target)
+    return data
 
 
 def lineage(disk):
@@ -25,6 +40,9 @@ def recover(reference, damaged, damaged_hash, output, components, incident):
     if not reference.is_relative_to(ROOT/'.work') or not damaged.is_relative_to(ROOT/'.work') or not output.is_relative_to(ROOT/'.work'):
         raise ValueError('use private DoctorAI engineering images')
     manifest=json.loads((reference.parent/'image.json').read_text())
+    names=set(manifest['files'])
+    if not set(NATIVE)<=names or names-set(NATIVE)-{'xp25hal.dll','xp25krnl.exe'}:
+        raise ValueError('unexpected installed component names')
     if damaged.stat().st_mode&0o222 or reference.stat().st_mode&0o222:
         raise ValueError('both inputs must be frozen')
     if not components or any(c not in COMPONENTS for c in components) or len(set(components))!=len(components):
@@ -50,8 +68,8 @@ def recover(reference, damaged, damaged_hash, output, components, incident):
         golden={}
         with lab.partition(reference,False) as part:
             for c in components:
-                data=lab.run(['ntfscat',part,'/WINDOWS/system32/'+c])
-                if not data or len(data)>16*1024*1024: raise ValueError('invalid reference component size')
+                data=read_component(part,'/WINDOWS/system32/'+c)
+                if not data: raise ValueError('empty reference component')
                 gold=output/(c+'.known-good')
                 gold.write_bytes(data)
                 gold.chmod(0o400)
@@ -62,16 +80,28 @@ def recover(reference, damaged, damaged_hash, output, components, incident):
         with lab.partition(disk,True) as part:
             for c in components:
                 target='/WINDOWS/system32/'+c
-                before=digest(lab.run(['ntfscat',part,target]))
+                prior=read_component(part,target)
+                before=digest(prior)
                 gold,expected=golden[c]
                 if before!=expected:
+                    vault=output/'evidence'
+                    vault.mkdir(mode=0o700,exist_ok=True)
+                    saved=vault/(before+'.bin')
+                    if not saved.exists():
+                        with saved.open('xb') as stream:
+                            stream.write(prior)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        saved.chmod(0o400)
+                    if sha(saved)!=before: raise RuntimeError('evidence readback failed for '+c)
                     lab.run(['ntfscp','-t',part,gold,target])
-                after=digest(lab.run(['ntfscat',part,target]))
+                after=digest(read_component(part,target))
                 if after!=expected: raise RuntimeError('repair readback failed for '+c)
                 report['components'][c]={'previous':before,'known_good':expected,'readback':after,
-                                         'restored':before!=expected}
+                                         'restored':before!=expected,
+                                         'evidence':str(saved.relative_to(output)) if before!=expected else None}
             # A damaged descendant may have other changes. Record its actual bytes.
-            files={name:digest(lab.run(['ntfscat',part,'/WINDOWS/system32/'+name]))
+            files={name:digest(read_component(part,'/WINDOWS/system32/'+name))
                    for name in manifest['files']}
         (output/'image-check.log').write_bytes(lab.run(['qemu-img','check',disk]))
         disk.chmod(0o400)

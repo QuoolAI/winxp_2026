@@ -112,7 +112,8 @@ def relay_observation(session,directory,connection,model_port,external,policy):
     (directory/'relay-review.json').write_bytes(result)
 
 
-def test(image, output, accel, cpus, relay, model_port=None, external=None, policy_probe=None, corpus=None):
+def test(image, output, accel, cpus, relay, model_port=None, external=None, policy_probe=None, corpus=None,
+         performance=False):
     if any(not path.is_relative_to(ROOT/'.work') for path in (image, output)):
         raise ValueError('use private .work files')
     manifest = json.loads((image.parent/'image.json').read_text())
@@ -135,6 +136,9 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
     if corpus:
         if not corpus.is_relative_to(ROOT/'.work'): raise ValueError('private corpus probe required')
         commands.append(r'start "" /wait C:\xp25\doctor_corpus.exe')
+        if performance: commands.append(r'start "" /wait C:\xp25\doctor_corpus.exe --benchmark')
+    elif performance:
+        raise ValueError('supply the native corpus probe for sensor measurements')
     if policy_probe:
         if not relay or not model_port or not policy_probe.is_relative_to(ROOT/'.work'):
             raise ValueError('policy exercise requires a private native probe and a local fixture model')
@@ -192,6 +196,13 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
                 if len(fixtures)!=6: raise RuntimeError('incomplete guest workload evidence')
                 (output/'corpus.json').write_text(json.dumps(fixtures,indent=2)+'\n')
                 checks['controlled_unsigned_workloads']=len(fixtures)
+            if performance:
+                match=session.expect(r'DOCTORAI_PERFORMANCE (\{[^\r\n]+\})',timeout=60)
+                metrics=json.loads(match[1])
+                if metrics['captures']!=64 or not 0<=metrics['p50_us']<=metrics['p95_us']<=metrics['max_us']:
+                    raise RuntimeError('inconsistent native capture timings')
+                (output/'performance.json').write_text(json.dumps(metrics,indent=2)+'\n')
+                checks['native_sensor_benchmark']=True
             if relay:
                 started = time.monotonic()
                 relay_observation(session,output,connection,model_port,external,bool(policy_probe))
@@ -221,7 +232,8 @@ if __name__ == '__main__':
     parser.add_argument('--analyst-url',help='private forwarded TLS endpoint of the separate analysis guest')
     parser.add_argument('--policy-probe',type=Path)
     parser.add_argument('--corpus-probe',type=Path)
+    parser.add_argument('--performance',action='store_true')
     args = parser.parse_args()
     test(args.image.resolve(), args.output.resolve(), args.accel, args.cpus, args.relay, args.model_port, args.analyst_url,
          args.policy_probe.resolve() if args.policy_probe else None,
-         args.corpus_probe.resolve() if args.corpus_probe else None)
+         args.corpus_probe.resolve() if args.corpus_probe else None,args.performance)
