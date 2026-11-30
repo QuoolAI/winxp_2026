@@ -46,6 +46,8 @@ class QuoolLab:
             self.width, self.height = image.size
 
     def move(self, x, y):
+        if self.width<=1 or self.height<=1:
+            self.shot('pointer-desktop')
         coords = {'x': round(x * 32767 / (self.width - 1)), 'y': round(y * 32767 / (self.height - 1))}
         self.qmp.call('input-send-event', {'events': [
             {'type': 'abs', 'data': {'axis': axis, 'value': value}} for axis, value in coords.items()]})
@@ -110,12 +112,12 @@ class QuoolLab:
                     raise
         self.expect('QUOOL_ARTICLE_HIDDEN', mark, timeout=1)
 
-    def target_outline(self, coord, since):
+    def target_outline(self, coord, since, max_height=None):
         deadline = time.monotonic() + 15 * self.ui.scale
         while time.monotonic() < deadline:
             for match in re.finditer(r'QUOOL_HIGHLIGHT x=(-?\d+) y=(-?\d+) width=(\d+) height=(\d+)', self.serial()[since:]):
                 x, y, w, h = map(int, match.groups())
-                if x <= coord[0] < x + w and y <= coord[1] < y + h:
+                if x <= coord[0] < x + w and y <= coord[1] < y + h and (max_height is None or h<=max_height):
                     return
             self.ui.wait(0.25)
         raise RuntimeError(f'target outline never reached {coord}')
@@ -143,8 +145,10 @@ class QuoolLab:
         start = time.monotonic()
         resolution_start = len(self.serial())
         self.click(*self.coords(r'QUOOL_CAPTION #32770', resolution_start))
+        self.expect('QUOOL_SELECTION_ARMED',resolution_start)
+        slider=self.coords(r'QUOOL_DISPLAY id=1808 class=msctls_trackbar32',len(self.serial()))
         self.move(*slider)
-        self.target_outline(slider, resolution_start)
+        self.target_outline(slider,resolution_start,max_height=55)
         self.click(*slider)
         self.expect(r'QUOOL_ARTICLE title=Screen resolution \| source=Built-in reference', resolution_start)
         self.checks['stock_display_caption'] = True
@@ -231,8 +235,7 @@ class QuoolLab:
         self.close_article()
         self.ui.key('alt-f4')
         mark = len(self.serial())
-        self.command(r'D:\quool_probe.exe --registered','QUOOL_FIXTURE_READY')
-        self.ui.key('f1')
+        self.command(r'C:\xp25\quool_lab_probe.exe --registered','QUOOL_REGISTERED_CONTROL_SENT')
         self.expect(r'QUOOL_ARTICLE title=Fixture validation \| source=Application-provided documentation',mark)
         self.checks['developer_control_article']=True
         self.close_article()
@@ -294,6 +297,96 @@ class QuoolLab:
         self.shot('live-model-article')
         self.checks['live_https_article'] = True
 
+    def prepare_test_child(self, key, marker):
+        mark=len(self.serial())
+        for attempt in range(3):
+            self.ui.key(key)
+            try:
+                return self.expect(marker,mark,timeout=12)
+            except RuntimeError:
+                if attempt==2: raise
+
+    def lock_session(self):
+        from winlogon_screensaver_probe import dialog_present
+        self.expect('QUOOL_WATCH_READY')
+        self.shot('default-desktop')
+        self.prepare_test_child('ctrl-alt-f8','QUOOL_NOTEPAD_EDIT')
+        mark=len(self.serial())
+        self.ui.key('ctrl-alt-f1')
+        self.expect('QUOOL_SELECTION_ARMED',mark)
+        self.ui.key('meta_l-l')
+        # This build can enter MSGINA unlocking without emitting the SENS notification.
+        self.expect(r'gina_dialog_edit_1954_enabled_1_visible_1","status":0,"phase":"unlocking"',mark,timeout=60)
+        self.expect(r'QUOOL_SELECTION_ENDED|QUOOL_LOCK_IDLE_NO_ARTICLE',mark+self.serial()[mark:].index('QUOOL_SELECTION_ARMED'))
+        self.shot('locked-before-help')
+        if not dialog_present(self.run/'locked-before-help.ppm'):
+            raise RuntimeError('locked station dialog was not visible')
+        mark=len(self.serial())
+        self.ui.key('ctrl-alt-f1')
+        self.ui.wait(2)
+        self.expect('QUOOL_LOCK_IDLE_NO_ARTICLE',mark,timeout=20)
+        self.shot('locked-after-help')
+        trace=self.serial()[mark:]
+        if ('QUOOL_SELECTION_ARMED' in trace or 'QUOOL_ARTICLE title=' in trace or
+                not dialog_present(self.run/'locked-after-help.ppm')):
+            raise RuntimeError('unexpected change on the locked desktop')
+        self.checks['armed_selection_cancelled_on_real_lock']=True
+        self.checks['locked_desktop_help_declined']=True
+        self.ui.key('ctrl-a','backspace','ret')
+        self.prepare_test_child('ctrl-alt-f8','QUOOL_NOTEPAD_EDIT')
+        mark=len(self.serial())
+        self.ui.key('f1')
+        self.expect(r'QUOOL_ARTICLE title=Text field \| source=',mark)
+        self.shot('unlocked-help')
+        self.close_article()
+        self.checks['regular_help_after_unlock']=True
+
+    def controls(self):
+        self.expect('QUOOL_WATCH_READY')
+        self.shot('default-desktop')
+        self.open_help()
+        self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
+        self.prepare_test_child('ctrl-alt-f8','QUOOL_NOTEPAD_EDIT')
+        mark=len(self.serial())
+        self.ui.key('ctrl-o')
+        self.expect('QUOOL_OPEN_FILENAME',mark)
+        for label,topic in (('QUOOL_OPEN_FILENAME','File name'),('QUOOL_OPEN_FILETYPE','Files of type')):
+            mark=len(self.serial())
+            point=self.coords(label,mark)
+            self.pick(point,'QUOOL_ARTICLE title='+topic+r' \| source=Built-in reference')
+            self.shot('common-'+label.lower())
+            self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
+        self.checks['common_open_file_name_and_type']=True
+        self.ui.key('esc')
+        self.prepare_test_child('ctrl-alt-f8','QUOOL_NOTEPAD_EDIT')
+        mark=len(self.serial())
+        # Pressing Alt as part of the help shortcut dismisses an already open
+        # native menu. Enter selection first, then use the menu's access key.
+        self.ui.key('ctrl-alt-f1')
+        self.expect('QUOOL_SELECTION_ARMED',mark)
+        self.ui.key('alt-f')
+        point=self.coords('QUOOL_NOTEPAD_OPEN_COMMAND',mark)
+        self.move(*point)
+        self.target_outline(point,mark,max_height=40)
+        self.click(*point)
+        self.expect(r'QUOOL_ARTICLE title=Open in Notepad \| source=Built-in reference',mark)
+        if 'QUOOL_OPEN_FILENAME' in self.serial()[mark:]:
+            raise RuntimeError('inspecting the Open command launched the common dialog')
+        self.shot('notepad-open-command')
+        self.checks['notepad_menu_command_without_activation']=True
+        self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
+        self.ui.key('esc','alt-f4')
+        mark=len(self.serial())
+        self.prepare_test_child('ctrl-alt-f9','QUOOL_LIST_SECOND')
+        point=self.coords('QUOOL_LIST_SECOND',mark)
+        mark=len(self.serial())
+        self.pick(point,r'QUOOL_ARTICLE title=List item \| source=')
+        if 'QUOOL_LIST_ACTIVATED' in self.serial()[mark:]:
+            raise RuntimeError('inspection changed the list selection')
+        self.shot('msaa-list-item')
+        self.checks['msaa_list_item_without_activation']=True
+        self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
+
     def protection(self):
         self.ui.key('esc', 'esc')
         self.expect('QUOOL_WATCH_READY')
@@ -333,7 +426,7 @@ class QuoolLab:
         return self.checks
 
 
-def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, frame_cases=False):
+def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, frame_cases=False, lock_only=False, controls=False):
     if not output.is_relative_to(ROOT / '.work') or not image.is_relative_to(ROOT / '.work'):
         raise ValueError('this lab requires a private .work candidate and run path')
     manifest = json.loads((image.parent / 'image.json').read_text())
@@ -347,10 +440,11 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
     try:
         av.lab.run(['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', image, 'disk.qcow2'])
         bootstrap = output/'QuoolAILab.cmd'
-        cmd = ['@echo off']
+        cmd = ['@echo off',r'copy /y D:\quool_probe.exe C:\xp25\quool_lab_probe.exe >nul']
         if not protection_only:
             cmd.append(r'D:\quool_probe.exe '+('--live-config' if model_port else '--mock-config'))
-        cmd.append(r'start "" D:\quool_probe.exe --watch')
+        observer='--watch-lock' if lock_only else '--watch-controls' if controls else '--watch'
+        cmd.append(r'start "" D:\quool_probe.exe '+observer)
         if not model_port and not protection_only:
             cmd.append(r'start "" D:\quool_probe.exe --mock')
         if frame_cases:
@@ -378,7 +472,8 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
                                   '-device', 'rtl8139,netdev=qa,mac=52:54:00:25:00:02']
         inputs = {'command': command, 'image': str(image), 'image_sha256': manifest['disk_sha256'],
                   'iso_sha256': av.sha(iso), 'harness_sha256': av.sha(Path(__file__)),
-                  'protection_only': protection_only}
+                  'protection_only': protection_only, 'lock_only': lock_only, 'controls': controls,
+                  'frame_cases': frame_cases}
         (output / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
         subprocess.run(command, check=True)
         scale = 2 if accel == 'tcg' else 1
@@ -386,7 +481,11 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
             av.logon(output, qmp, scale)
             lab = QuoolLab(output, qmp, scale)
             try:
-                if frame_cases:
+                if lock_only:
+                    lab.lock_session()
+                elif controls:
+                    lab.controls()
+                elif frame_cases:
                     lab.frame_cases()
                 elif model_port:
                     lab.live()
@@ -417,6 +516,8 @@ if __name__ == '__main__':
     p.add_argument('--protection-only', action='store_true')
     p.add_argument('--model-port', type=int, help='forward only the test HTTPS endpoint on host loopback')
     p.add_argument('--frame-cases',action='store_true')
+    p.add_argument('--lock-only', action='store_true')
+    p.add_argument('--controls', action='store_true')
     args = p.parse_args()
     run_lab(args.image.resolve(), args.iso.resolve(), args.output.resolve(), args.cpus, args.accel,
-            args.protection_only, args.model_port, args.frame_cases)
+            args.protection_only, args.model_port, args.frame_cases, args.lock_only, args.controls)

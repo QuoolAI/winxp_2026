@@ -14,6 +14,7 @@ and hardware support must cite an image hash, exact version, environment and log
 | `frames-up-13` | Notepad, Calculator and Paint retained the expected hit targets under all three themes. Calculator has no maximize button. Warm handle counts held steady over 100 test windows per theme. The Aero Paint process still reported running at the end of the cleanup wait. |
 | `protection-up-13` | The helper on a separate desktop declined to launch. Pinball stayed full-screen during the help shortcut, returned to the desktop display mode and shut down normally. |
 | `lock-kvm-20` | An armed selection ended on Win+L. The locked MSGINA dialog remained visible after the help shortcut. F1 showed the selected Notepad editor after unlock. Guest shutdown and QCOW2 check passed. |
+| `controls-up-24` | The common Open dialog returned the specific File name and Files of type articles. A highlighted Open command on the Notepad File menu showed its article without launching the command. An MSAA list item was identified without changing selection. Clean shutdown and disk check passed. |
 
 | Evidence under `.work/` | Verified scope |
 | --- | --- |

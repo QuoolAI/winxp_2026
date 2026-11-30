@@ -198,3 +198,10 @@ The selection measurement includes scripted mouse input, observer reporting and 
 These figures cover the probe process and caption operations in `.work/frames-up-13`. The retained earlier `frames-kvm-12` run compared cold and warmed handle counts. The later test measures both and uses the warmed count for repeated-window leak checks.
 
 On UP KVM, `.work/lock-kvm-20` records selection armed in Notepad, Win+L, a visible MSGINA unlock dialog, cancellation on the default desktop and a second help shortcut while locked. After unlocking, F1 displayed the Notepad text-field article, followed by normal shutdown. This run exercised the interactive Winlogon lock path on this image. It does not establish behavior in all third-party credential UIs.
+
+The `--controls` scenario in `.work/controls-up-24` exercised the system Open dialog in Notepad, the Open menu command, and a native list box. For a menu command, enter Help selection, open the menu with its keyboard access key, then click the highlighted command. The Open command showed its own local article and left the file picker closed. The native MSAA result identified the second list item and left selection unchanged. The screenshots and observer transcript are retained with the normal guest shutdown and image check.
+
+```sh
+python3 vm/quoolai_lab.py --lock-only --image .work/public-up-14/disk.qcow2 --iso .work/probe-19.iso --output .work/repeat-lock
+python3 vm/quoolai_lab.py --controls --image .work/public-up-14/disk.qcow2 --iso .work/probe-23.iso --output .work/repeat-controls
+```

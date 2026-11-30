@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "../../components/quoolai/developer.h"
 #include <shlobj.h>
+#include <dlgs.h>
 #include <psapi.h>
 #include <limits.h>
 #include <stdio.h>
@@ -145,7 +146,60 @@ static void caption_position(HWND root, const char *class_name)
     }
 }
 
-static void watch(void)
+static void report_position(HWND control, const char *label)
+{
+    RECT rect;
+    char line[160];
+    if (!control || !IsWindowVisible(control) || !GetWindowRect(control,&rect)) return;
+    wsprintfA(line,"%s x=%d y=%d\r\n",label,(rect.left+rect.right)/2,(rect.top+rect.bottom)/2);
+    emit(line);
+}
+
+/* The test observer owns these child processes. Launching them from a test-only
+   hotkey avoids typing into the hardware wizard if it appears during startup. */
+static BOOL CALLBACK activate_probe_child(HWND w, LPARAM process)
+{
+    DWORD pid;
+    GetWindowThreadProcessId(w,&pid);
+    if (pid==(DWORD)process && IsWindowVisible(w) && !GetWindow(w,GW_OWNER)) {
+        ShowWindow(w,SW_RESTORE);
+        SetForegroundWindow(w);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void prepare_child(BOOL list)
+{
+    static DWORD pids[2];
+    PROCESS_INFORMATION child;
+    STARTUPINFOW startup;
+    WCHAR path[MAX_PATH], args[MAX_PATH+32];
+    if (pids[list]) {
+        EnumWindows(activate_probe_child,(LPARAM)pids[list]);
+        return;
+    }
+    if (list) {
+        lstrcpyW(path,L"C:\\xp25\\quool_lab_probe.exe");
+        lstrcpyW(args,L"quool_lab_probe.exe --list-items");
+    } else {
+        UINT n=GetSystemDirectoryW(path,MAX_PATH);
+        if (!n || n>MAX_PATH-16) return;
+        lstrcatW(path,L"\\notepad.exe");
+        lstrcpyW(args,L"notepad.exe");
+    }
+    ZeroMemory(&startup,sizeof startup);
+    startup.cb=sizeof startup;
+    if (CreateProcessW(path,args,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) {
+        pids[list]=child.dwProcessId;
+        WaitForInputIdle(child.hProcess,5000);
+        EnumWindows(activate_probe_child,(LPARAM)child.dwProcessId);
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+    }
+}
+
+static void watch(BOOL lock_test, BOOL controls_test)
 {
     HWND window, foreground;
     char window_class[48], title[120], last_title[120] = "", source[240], last_source[240] = "", line[500];
@@ -154,20 +208,41 @@ static void watch(void)
     DWORD pid, handles;
     BOOL shown = FALSE, highlighted = FALSE, visible;
     DWORD last_display = 0;
+    DWORD last_lock = 0, last_file = 0;
+    DWORD last_menu=0;
     unsigned requests = 0;
     HANDLE received = NULL;
     RECT rect, previous_rect;
     HWND previous_foreground = NULL, selected = NULL;
     HANDLE unique = CreateMutexW(NULL, FALSE, L"XP25.QuoolAI.TestObserver");
     if (!unique || GetLastError() == ERROR_ALREADY_EXISTS) return;
+    if (lock_test || controls_test) {
+        if (!RegisterHotKey(NULL,1,MOD_CONTROL|MOD_ALT,VK_F8) ||
+            !RegisterHotKey(NULL,2,MOD_CONTROL|MOD_ALT,VK_F9) ||
+            !RegisterHotKey(NULL,3,MOD_CONTROL|MOD_ALT,VK_F10)) return;
+    }
     SetRectEmpty(&previous_rect);
     emit("QUOOL_WATCH_READY\r\n");
     for (;;) {
+        MSG msg;
+        while (PeekMessageW(&msg,NULL,WM_HOTKEY,WM_HOTKEY,PM_REMOVE)) {
+            if (msg.wParam==3) {
+                HWND popup=FindWindowW(L"#32770",L"QuoolAI");
+                if (popup && GetDlgItem(popup,200) && GetDlgItem(popup,207) && IsWindowVisible(popup))
+                    PostMessageW(popup,WM_CLOSE,0,0);
+                else emit("QUOOL_TEST_POPUP_CLOSED\r\n");
+            } else prepare_child(msg.wParam==2);
+        }
         HWND broker = FindWindowExW(HWND_MESSAGE, NULL, L"XP25.QuoolAI.Broker.1", NULL);
         HWND selection = broker ? (HWND)GetPropW(broker, L"XP25.QuoolAI.Selection") : NULL;
         if (selection != selected) emit(selection ? "QUOOL_SELECTION_ARMED\r\n" : "QUOOL_SELECTION_ENDED\r\n");
         selected = selection;
         window = FindWindowA("#32770", "QuoolAI");
+        if (lock_test && GetTickCount()-last_lock>=1200) {
+            if (broker && !selection && (!window || !IsWindowVisible(window)))
+                emit("QUOOL_LOCK_IDLE_NO_ARTICLE\r\n");
+            last_lock=GetTickCount();
+        }
         if (window && IsWindowVisible(window)) {
             GetDlgItemTextA(window, 200, title, sizeof title);
             GetDlgItemTextA(window, 201, source, sizeof source);
@@ -217,8 +292,33 @@ static void watch(void)
         highlighted = visible;
         foreground = GetForegroundWindow();
         visible = foreground && GetClassNameA(foreground, window_class, sizeof window_class);
-        if (visible && previous_foreground != foreground && !strcmp(window_class, "Notepad"))
+        if (visible && !strcmp(window_class,"#32770") && GetTickCount()-last_file>=1000 &&
+            GetDlgItem(foreground,cmb1) && GetWindowTextA(foreground,title,sizeof title) && !strcmp(title,"Open")) {
+            HWND filename=GetDlgItem(foreground,cmb13);
+            report_position(filename ? filename : GetDlgItem(foreground,edt1),"QUOOL_OPEN_FILENAME");
+            report_position(GetDlgItem(foreground,cmb1),"QUOOL_OPEN_FILETYPE");
+            last_file=GetTickCount();
+        }
+        if (visible && !strcmp(window_class, "Notepad") && (previous_foreground != foreground ||
+            ((lock_test || controls_test) && GetTickCount()/200%5==0)))
             EnumChildWindows(foreground, notepad_edit, 0);
+        if (controls_test && visible && !strcmp(window_class,"Notepad") && GetTickCount()-last_menu>=500) {
+            GUITHREADINFO g;
+            HMENU menu=GetSubMenu(GetMenu(foreground),0);
+            int i;
+            g.cbSize=sizeof g;
+            if (menu && GetGUIThreadInfo(GetWindowThreadProcessId(foreground,NULL),&g) &&
+                g.hwndMenuOwner==foreground && (g.flags&GUI_INMENUMODE)) {
+                for (i=0;i<GetMenuItemCount(menu);++i) {
+                    if (GetMenuItemID(menu,i)==2 && GetMenuItemRect(NULL,menu,(UINT)i,&rect)) {
+                        wsprintfA(line,"QUOOL_NOTEPAD_OPEN_COMMAND x=%d y=%d\r\n",
+                            (rect.left+rect.right)/2,(rect.top+rect.bottom)/2);
+                        emit(line);
+                    }
+                }
+            }
+            last_menu=GetTickCount();
+        }
         if (visible && (!strcmp(window_class, "Notepad") || !strcmp(window_class, "#32770") ||
             !strcmp(window_class, "XP25.QuoolAI.TestFixture")) && GetTickCount()/100 % 6 == 0)
             caption_position(foreground, window_class);
@@ -271,7 +371,7 @@ static int off_desktop(void)
     return code == 2 ? 0 : 1;
 }
 
-static BOOL password_fixture, registered_fixture;
+static BOOL password_fixture, registered_fixture, list_fixture;
 
 static LRESULT CALLBACK fixture(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -288,7 +388,22 @@ static LRESULT CALLBACK fixture(HWND window, UINT message, WPARAM wparam, LPARAM
             if (!QuoolAI_RegisterDescription(GetDlgItem(window,41),7001,L"Fixture validation",
                     L"Validate the current fixture without changing any settings.",L"Check the test input."))
                 return -1;
+            SetTimer(window,51,250,NULL);
         } else SetWindowContextHelpId(GetDlgItem(window, 41), 7001);
+        if (list_fixture) {
+            item=CreateWindowW(L"ListBox",NULL,WS_CHILD|WS_VISIBLE|LBS_NOTIFY|WS_BORDER,
+                175,30,130,80,window,(HMENU)43,GetModuleHandleW(NULL),NULL);
+            if (!item) return -1;
+            SendMessageW(item,LB_ADDSTRING,0,(LPARAM)L"Fixture item one");
+            SendMessageW(item,LB_ADDSTRING,0,(LPARAM)L"Fixture item two");
+        }
+        return 0;
+    case WM_TIMER:
+        if (wparam==51 && registered_fixture && GetForegroundWindow()==window &&
+            QuoolAI_RequestHelp(window,GetDlgItem(window,41))) {
+            KillTimer(window,51);
+            emit("QUOOL_REGISTERED_CONTROL_SENT\r\n");
+        }
         return 0;
     case WM_SYSCOMMAND:
         if ((wparam & 0xfff0) == SC_CONTEXTHELP && QuoolAI_RequestHelp(window, NULL)) {
@@ -306,6 +421,7 @@ static LRESULT CALLBACK fixture(HWND window, UINT message, WPARAM wparam, LPARAM
         emit("QUOOL_FIXTURE_LEGACY\r\n");
         return 0;
     case WM_COMMAND:
+        if (LOWORD(wparam)==43 && HIWORD(wparam)==LBN_SELCHANGE) emit("QUOOL_LIST_ACTIVATED\r\n");
         if (LOWORD(wparam) == 41 && HIWORD(wparam) == BN_CLICKED) emit("QUOOL_FIXTURE_ACTIVATED\r\n");
         return 0;
     case WM_DESTROY:
@@ -327,8 +443,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
         return quool_frame_cases();
     }
     if (!lstrcmpW(args, L"--off-desktop")) return off_desktop();
-    if (!lstrcmpW(args, L"--watch")) {
-        watch();
+    if (!lstrcmpW(args, L"--watch") || !lstrcmpW(args,L"--watch-lock") || !lstrcmpW(args,L"--watch-controls")) {
+        watch(!lstrcmpW(args,L"--watch-lock"),!lstrcmpW(args,L"--watch-controls"));
         return 0;
     }
     if (!lstrcmpW(args, L"--mock")) {
@@ -340,6 +456,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
         return 0;
     }
     registered_fixture = !lstrcmpW(args,L"--registered");
+    list_fixture = !lstrcmpW(args,L"--list-items");
     password_fixture = !lstrcmpW(args, L"--credential");
     ZeroMemory(&wc, sizeof wc);
     wc.hInstance = instance;
@@ -352,6 +469,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, 80, 80, 350, 220, NULL, NULL, instance, NULL);
     if (!window) return 1;
     ShowWindow(window, SW_SHOWNORMAL);
+    if (list_fixture) {
+        HWND list=GetDlgItem(window,43);
+        RECT r;
+        char line[128];
+        if (SendMessageW(list,LB_GETITEMRECT,1,(LPARAM)&r)!=LB_ERR) {
+            MapWindowPoints(list,HWND_DESKTOP,(POINT *)&r,2);
+            wsprintfA(line,"QUOOL_LIST_SECOND x=%d y=%d\r\n",(r.left+r.right)/2,(r.top+r.bottom)/2);
+            emit(line);
+        }
+    }
     {
         TITLEBARINFO bar;
         RECT button;
