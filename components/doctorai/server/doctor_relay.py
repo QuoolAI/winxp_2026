@@ -6,6 +6,8 @@ import os
 import re
 import socket
 import sys
+import time
+from urllib.error import HTTPError, URLError
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -52,6 +54,21 @@ def acknowledgment(nonce, receipt, sample):
     return b'D1 ' + nonce + f' {case} {verdict} {model}{suffix}\n'.encode('ascii')
 
 
+def submit(client,request,retry):
+    deadline=time.monotonic()+40
+    while True:
+        try:
+            with client.open(request,timeout=max(1,deadline-time.monotonic())) as response:
+                if response.status!=201: raise ValueError('server did not record incident')
+                return json.loads(response.read(32768))
+        except HTTPError as error:
+            if error.code!=503 or not retry: raise
+        except (URLError,ConnectionError,TimeoutError):
+            if not retry: raise
+        if time.monotonic()+1>=deadline: raise TimeoutError('analyst receipt deadline')
+        time.sleep(.4)
+
+
 def forward(path, server, token, once):
     parts = urlsplit(server)
     if (not parts.hostname or parts.username or parts.password or parts.fragment or parts.query
@@ -71,10 +88,8 @@ def forward(path, server, token, once):
             for nonce, sample in frames(reader):
                 body = json.dumps(sample).encode()
                 request = Request(server.rstrip('/')+'/v1/investigations', data=body, headers=headers)
-                with client.open(request, timeout=38) as response:
-                    if response.status != 201:
-                        raise RuntimeError('server did not record incident')
-                    receipt = json.loads(response.read(32768))
+                if nonce is not None: request.add_header('Idempotency-Key',nonce.decode('ascii'))
+                receipt=submit(client,request,nonce is not None)
                 if type(receipt.get('id')) is not int:
                     raise ValueError('invalid incident receipt')
                 if nonce is not None:

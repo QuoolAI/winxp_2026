@@ -22,9 +22,9 @@ def lineage(disk):
 
 
 def recover(reference, damaged, damaged_hash, output, components, incident):
-    manifest=json.loads((reference.parent/'image.json').read_text())
     if not reference.is_relative_to(ROOT/'.work') or not damaged.is_relative_to(ROOT/'.work') or not output.is_relative_to(ROOT/'.work'):
         raise ValueError('use private DoctorAI engineering images')
+    manifest=json.loads((reference.parent/'image.json').read_text())
     if damaged.stat().st_mode&0o222 or reference.stat().st_mode&0o222:
         raise ValueError('both inputs must be frozen')
     if not components or any(c not in COMPONENTS for c in components) or len(set(components))!=len(components):
@@ -34,8 +34,12 @@ def recover(reference, damaged, damaged_hash, output, components, incident):
     chain=lineage(damaged)
     if reference not in chain[1:] or any(p.stat().st_mode&0o222 for p in chain):
         raise ValueError('damaged overlay must descend from the frozen reference')
-    if Path(manifest['base']).resolve() not in chain or sha(Path(manifest['base']))!=manifest['base_sha256']:
-        raise ValueError('unverified baseline')
+    reference_chain=chain[chain.index(reference):]
+    if len(reference_chain)>1:
+        if reference_chain[1]!=Path(manifest['base']).resolve() or sha(reference_chain[1])!=manifest['base_sha256']:
+            raise ValueError('unverified baseline')
+    elif 'backing_file' not in manifest or manifest['backing_file'] is not None:
+        raise ValueError('missing standalone image record')
     output.mkdir(parents=True,exist_ok=False,mode=0o700)
     old=Path.cwd()
     report={'status':'preparing','reference':str(reference),'reference_sha256':manifest['disk_sha256'],
@@ -52,6 +56,8 @@ def recover(reference, damaged, damaged_hash, output, components, incident):
                 gold.write_bytes(data)
                 gold.chmod(0o400)
                 golden[c]=(gold,digest(data))
+                if c in manifest['files'] and golden[c][1]!=manifest['files'][c]:
+                    raise ValueError('unexpected bytes in reference for '+c)
         lab.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',damaged,disk])
         with lab.partition(disk,True) as part:
             for c in components:
@@ -64,10 +70,16 @@ def recover(reference, damaged, damaged_hash, output, components, incident):
                 if after!=expected: raise RuntimeError('repair readback failed for '+c)
                 report['components'][c]={'previous':before,'known_good':expected,'readback':after,
                                          'restored':before!=expected}
+            # A damaged descendant may have other changes. Record its actual bytes.
+            files={name:digest(lab.run(['ntfscat',part,'/WINDOWS/system32/'+name]))
+                   for name in manifest['files']}
         (output/'image-check.log').write_bytes(lab.run(['qemu-img','check',disk]))
         disk.chmod(0o400)
         if sha(damaged)!=damaged_hash: raise RuntimeError('input changed during recovery')
         report.update(status='verified',disk_sha256=sha(disk))
+        (output/'image.json').write_text(json.dumps({'base':str(damaged),'base_sha256':damaged_hash,
+            'disk_sha256':report['disk_sha256'],'files':files,'recovery_reference':str(reference)},
+            indent=2)+'\n')
     except Exception as error:
         report.update(status='failed',error=str(error))
         raise

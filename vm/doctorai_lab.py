@@ -86,9 +86,17 @@ def relay_observation(session,directory,connection,model_port,external,policy):
     if policy: session.expect('DOCTORAI_LAB_UNDO=PASS',timeout=175)
     if relay.poll() is not None: raise RuntimeError('relay exited before receipt verification')
     session.shot('doctorai-receipt')
-    result = subprocess.check_output([sys.executable, str(location/'doctorctl.py'),
-                                      '--server', url, 'review'], env=env)
-    review = json.loads(result)
+    deadline=time.monotonic()+150
+    while True:
+        result=subprocess.check_output([sys.executable,str(location/'doctorctl.py'),'--server',url,'review'],env=env)
+        review=json.loads(result)
+        (directory/'relay-review.json').write_bytes(result)
+        if not (model_port or external) or any(i['assessment']['model_status']=='responded' for i in review['incidents']):
+            break
+        if time.monotonic()>=deadline or relay.poll() is not None:
+            raise RuntimeError('no live model result for an XP observation in the allotted time')
+        # The first sample establishes a baseline. Wait for actual changes.
+        time.sleep(2)
     receipts = [json.loads(row)['doctorai_incident_id'] for row in
                 (directory/'relay-receipt.log').read_text().splitlines()]
     if not any(i['id'] in receipts for i in review['incidents']):
@@ -104,7 +112,7 @@ def relay_observation(session,directory,connection,model_port,external,policy):
     (directory/'relay-review.json').write_bytes(result)
 
 
-def test(image, output, accel, cpus, relay, model_port=None, external=None, policy_probe=None):
+def test(image, output, accel, cpus, relay, model_port=None, external=None, policy_probe=None, corpus=None):
     if any(not path.is_relative_to(ROOT/'.work') for path in (image, output)):
         raise ValueError('use private .work files')
     manifest = json.loads((image.parent/'image.json').read_text())
@@ -124,6 +132,9 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
               'if errorlevel 1 goto status',r'start "" "%SystemRoot%\system32\control.exe" MerlinAI.cpl',
               ':center','ping -n 3 127.0.0.1 >nul',r'start "" /wait "%SystemRoot%\system32\DoctorAI.exe" --center-test',
               'if errorlevel 1 goto center']
+    if corpus:
+        if not corpus.is_relative_to(ROOT/'.work'): raise ValueError('private corpus probe required')
+        commands.append(r'start "" /wait C:\xp25\doctor_corpus.exe')
     if policy_probe:
         if not relay or not model_port or not policy_probe.is_relative_to(ROOT/'.work'):
             raise ValueError('policy exercise requires a private native probe and a local fixture model')
@@ -132,6 +143,8 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
         commands.extend([':receipt',r'start "" /wait "%SystemRoot%\system32\DoctorAI.exe" --receipt-test','if errorlevel 1 goto receipt'])
     startup.write_bytes(('\r\n'.join(commands)+'\r\n').encode('ascii'))
     with av.lab.partition(output/'disk.qcow2',True) as device:
+        if corpus:
+            av.lab.run(['ntfscp','-t',device,corpus,'/xp25/doctor_corpus.exe'])
         if policy_probe:
             av.lab.run(['ntfscp','-t',device,policy_probe,'/xp25/doctor_policy_probe.exe'])
         av.lab.run(['ntfscp','-t',device,startup,
@@ -169,6 +182,16 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
             session.shot('xp25-security-center')
             session.ui.key('esc')
             checks['health_and_updates_security_center']=True
+            if corpus:
+                session.expect('DOCTORAI_CORPUS=PASS',timeout=100)
+                fixtures={}
+                for line in session.serial().splitlines():
+                    if line.startswith('DOCTORAI_CORPUS '):
+                        _,label,ms,raw=line.split(' ',3)
+                        fixtures[label]={'observation':json.loads(raw),'elapsed_guest_ms':int(ms)}
+                if len(fixtures)!=6: raise RuntimeError('incomplete guest workload evidence')
+                (output/'corpus.json').write_text(json.dumps(fixtures,indent=2)+'\n')
+                checks['controlled_unsigned_workloads']=len(fixtures)
             if relay:
                 started = time.monotonic()
                 relay_observation(session,output,connection,model_port,external,bool(policy_probe))
@@ -197,6 +220,8 @@ if __name__ == '__main__':
     parser.add_argument('--model-port', type=int, help='private loopback model named xp25-local')
     parser.add_argument('--analyst-url',help='private forwarded TLS endpoint of the separate analysis guest')
     parser.add_argument('--policy-probe',type=Path)
+    parser.add_argument('--corpus-probe',type=Path)
     args = parser.parse_args()
     test(args.image.resolve(), args.output.resolve(), args.accel, args.cpus, args.relay, args.model_port, args.analyst_url,
-         args.policy_probe.resolve() if args.policy_probe else None)
+         args.policy_probe.resolve() if args.policy_probe else None,
+         args.corpus_probe.resolve() if args.corpus_probe else None)

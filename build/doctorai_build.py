@@ -59,13 +59,18 @@ def build(toolchain, inventory, out):
     run(windres,'--preprocessor',cc,'--preprocessor-arg=-E','--preprocessor-arg=-xc-header',
         '--preprocessor-arg=-DRC_INVOKED','-I',out,'-I',cpl,'-i',merged_rc,'-o',center_resources)
     definitions = {
+        'doctor_corpus.exe': ['-mwindows','-Wl,--entry,_XP25MingwEntry@0',ROOT/'build/ai_mingw_entry.c',
+            ROOT/'tests/guest/doctor_corpus.c',SOURCE/'review.c',SOURCE/'startup_policy.c',SOURCE/'sensors.c',
+            SOURCE/'audit.c',SOURCE/'history.c'],
         'doctor_policy_probe.exe': ['-mwindows','-Wl,--entry,_XP25MingwEntry@0',
             ROOT/'build/ai_mingw_entry.c',ROOT/'tests/guest/doctor_policy_probe.c'],
         'DoctorAI.exe': ['-mwindows', '-Wl,--entry,_XP25MingwEntry@0',
-                         ROOT/'build/ai_mingw_entry.c', SOURCE/'agent.c', SOURCE/'review.c', SOURCE/'startup_policy.c', SOURCE/'sensors.c', SOURCE/'audit.c'],
-        'MerlinAI.cpl': ['-shared','-DXP25_DOCTOR_CENTER','-Wl,--entry,_DllMain@12',exports,
+                         ROOT/'build/ai_mingw_entry.c', SOURCE/'agent.c', SOURCE/'review.c', SOURCE/'startup_policy.c', SOURCE/'sensors.c', SOURCE/'audit.c', SOURCE/'history.c'],
+        # Keep the installed CPL preferred addresses across output directories.
+        # MinGW's default DLL address depends on the absolute output filename.
+        'MerlinAI.cpl': ['-shared','-DXP25_DOCTOR_CENTER','-Wl,--image-base,0x6c840000,--entry,_DllMain@12',exports,
                          cpl/'cpl.c',SOURCE/'center.c'],
-        'DoctorAI.cpl': ['-shared', '-Wl,--entry,_DllMain@12', exports, SOURCE/'status.c']
+        'DoctorAI.cpl': ['-shared', '-Wl,--image-base,0x6d780000,--entry,_DllMain@12', exports, SOURCE/'status.c']
     }
     try:
         for name, args in definitions.items():

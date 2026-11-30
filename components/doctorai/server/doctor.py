@@ -179,11 +179,14 @@ class Store:
     def __init__(self, database):
         self.database = database
         with closing(sqlite3.connect(database)) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS incident (
                 id INTEGER PRIMARY KEY, owner TEXT NOT NULL,
                 observed TEXT NOT NULL, assessment TEXT NOT NULL,
                 created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, feedback TEXT
             )""")
+            db.execute('CREATE TABLE IF NOT EXISTS request(owner TEXT NOT NULL, nonce TEXT NOT NULL, '
+                       'incident INTEGER NOT NULL, PRIMARY KEY(owner,nonce))')
             db.execute('CREATE INDEX IF NOT EXISTS incident_owner_id ON incident(owner,id)')
             db.execute("""CREATE TABLE IF NOT EXISTS exception(
                 owner TEXT NOT NULL, policy TEXT NOT NULL, incident INTEGER NOT NULL,
@@ -197,6 +200,32 @@ class Store:
             return db.execute(
                 'INSERT INTO incident(owner,observed,assessment) VALUES (?,?,?)',
                 (owner, json.dumps(observation), json.dumps(assessment))).lastrowid
+
+    def receipt(self,owner,nonce,sample):
+        if nonce is None: return None
+        with closing(sqlite3.connect(self.database)) as db:
+            row=db.execute('SELECT i.id,i.observed,i.assessment FROM request r JOIN incident i ON i.id=r.incident '
+                           'AND i.owner=r.owner WHERE r.owner=? AND r.nonce=?',(owner,nonce)).fetchone()
+            if not row: return None
+            if json.loads(row[1])!=sample: raise ValueError('conflicting observation for this request')
+            return {'id':row[0],'assessment':json.loads(row[2])}
+
+    def commit_receipt(self,owner,nonce,sample,assessment):
+        with closing(sqlite3.connect(self.database,timeout=12)) as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            if nonce:
+                row=db.execute('SELECT i.id,i.observed,i.assessment FROM request r JOIN incident i ON i.id=r.incident '
+                               'AND i.owner=r.owner WHERE r.owner=? AND r.nonce=?',(owner,nonce)).fetchone()
+                if row:
+                    if json.loads(row[1])!=sample: raise ValueError('conflicting observation for this request')
+                    return {'id':row[0],'assessment':json.loads(row[2])}
+            if assessment['automatic_action'] and db.execute('SELECT 1 FROM exception WHERE owner=? AND policy=?',
+                    (owner,sample.get('policy_id'))).fetchone():
+                assessment=dict(assessment,automatic_action=None,next_step='ask_owner')
+            incident=db.execute('INSERT INTO incident(owner,observed,assessment) VALUES(?,?,?)',
+                (owner,json.dumps(sample),json.dumps(assessment))).lastrowid
+            if nonce: db.execute('INSERT INTO request VALUES(?,?,?)',(owner,nonce,incident))
+            return {'id':incident,'assessment':assessment}
 
     def list(self, owner):
         with closing(sqlite3.connect(self.database)) as db:
@@ -286,6 +315,14 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(12)
         super().setup()
 
+    def handle_one_request(self):
+        try:
+            return super().handle_one_request()
+        except sqlite3.OperationalError as error:
+            if 'locked' not in str(error) and 'busy' not in str(error): raise
+            self.close_connection=True
+            self.emit(503,{'error':'incident storage is busy'})
+
     def log_message(self, *_):
         pass
 
@@ -357,14 +394,17 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 sample = validate(data)
                 feedback_counts = self.server.store.feedback_counts(owner)
+                nonce=self.headers.get('Idempotency-Key')
+                if nonce is not None and not re.fullmatch('[0-9a-f]{32}',nonce): raise ValueError('invalid request key')
+                saved=self.server.store.receipt(owner,nonce,sample)
+                if saved:
+                    self.emit(201,saved)
+                    return
                 policy = sample.get('policy_id')
                 if policy:
                     feedback_counts['owner_trusts_this_entry'] = self.server.store.trusted(owner,policy)
                 assessment = self.server.model.assess(sample, feedback_counts)
-                if assessment['automatic_action'] and self.server.store.trusted(owner,policy):
-                    assessment.update(automatic_action=None,next_step='ask_owner')
-                incident = self.server.store.create(owner, sample, assessment)
-                self.emit(201, {'id': incident, 'assessment': assessment})
+                self.emit(201,self.server.store.commit_receipt(owner,nonce,sample,assessment))
         except (ValueError, TimeoutError, RecursionError):
             self.emit(400, {'error': 'invalid request'})
 

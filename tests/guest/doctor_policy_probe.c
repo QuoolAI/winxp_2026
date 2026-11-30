@@ -104,6 +104,35 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prev,LPWSTR args,int show)
     }
     RegCloseKey(policy);
     if (ok && contains(key,entry,system)) ok=!RegDeleteValueW(key,entry);
+    if (ok) {
+        BOOL recovered=FALSE,contained=FALSE;
+        char debug[100];
+        WCHAR row[256];
+        int i,n;
+        ok=FALSE;
+        report("DOCTORAI_LAB_BYTES_RESTORED\r\n");
+        PostMessageW(w,WM_COMMAND,412,0);
+        if ((d=dialog(w,L"DoctorAI incident and recovery history"))!=NULL) {
+            list=GetDlgItem(d,441);
+            start=GetTickCount();
+            do {
+                n=(int)SendMessageW(list,LB_GETCOUNT,0,0);
+                for (i=0;i<n && i<64;++i) {
+                    LRESULT len=SendMessageW(list,LB_GETTEXTLEN,i,0);
+                    if (len<0 || len>=(LRESULT)ARRAYSIZE(row) || SendMessageW(list,LB_GETTEXT,i,(LPARAM)row)==LB_ERR) continue;
+                    if (wcsstr(row,L"Owner restored the saved startup entry")) recovered=TRUE;
+                    if (wcsstr(row,L"Startup entry contained")) contained=TRUE;
+                }
+                if (recovered && contained) break;
+                Sleep(150);
+            } while (GetTickCount()-start<12000);
+            wsprintfA(debug,"DOCTORAI_HISTORY_ROWS=%d recovered=%u contained=%u\r\n",n,recovered,contained);
+            report(debug);
+            PostMessageW(d,WM_COMMAND,IDCANCEL,0);
+        }
+        ok=recovered && contained;
+        if (ok) report("DOCTORAI_LOCAL_HISTORY=PASS\r\n");
+    }
 done:
     RegCloseKey(key);
     report(ok ? "DOCTORAI_LAB_UNDO=PASS\r\n" : "DOCTORAI_LAB_UNDO=FAIL\r\n");

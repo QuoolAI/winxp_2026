@@ -40,6 +40,24 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 class DoctorTests(unittest.TestCase):
+    def test_retried_receipt_and_concurrent_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            from contextlib import closing
+            import sqlite3
+            db=Path(tmp)/'cases'
+            store=Store(db)
+            obs=sample()
+            decision={'automatic_action':None,'classification':'benign'}
+            one=store.commit_receipt('first','a'*32,obs,decision)
+            self.assertEqual(store.commit_receipt('first','a'*32,obs,decision),one)
+            self.assertEqual(store.receipt('first','a'*32,obs),one)
+            self.assertIsNone(store.receipt('second','a'*32,obs))
+            with self.assertRaises(ValueError):
+                store.commit_receipt('first','a'*32,sample({'process_exit':1}),decision)
+            with closing(sqlite3.connect(db)) as writer:
+                writer.execute('BEGIN EXCLUSIVE')
+                self.assertEqual(store.list('first')[0]['id'],one['id'])
+
     def test_evidence_only(self):
         for bad in ({'process_start': True}, {'process_start': -1}, {'file': 'anything'}, {'process_start': 100001}):
             with self.assertRaises(ValueError):

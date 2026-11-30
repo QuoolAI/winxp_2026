@@ -16,3 +16,13 @@ BEGIN
     PUSHBUTTON "Disable and protect",IDOK,90,77,90,15
     DEFPUSHBUTTON "Cancel",IDCANCEL,189,77,55,15
 END
+
+440 DIALOGEX 0,0,347,167
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "DoctorAI incident and recovery history"
+FONT 8,"MS Shell Dlg"
+BEGIN
+    LTEXT "Recent analyst receipts and local recovery actions for this Windows user.",-1,8,6,325,14
+    LISTBOX 441,8,24,331,115,WS_VSCROLL | WS_HSCROLL | WS_TABSTOP | LBS_NOINTEGRALHEIGHT
+    DEFPUSHBUTTON "Close",IDCANCEL,288,145,51,15
+END

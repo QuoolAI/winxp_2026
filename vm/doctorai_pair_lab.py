@@ -18,9 +18,10 @@ from aero_visual import sha
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def run(media,image,directory):
+def run(media,image,directory,corpus_probe=None,positive=None):
     if any(not path.is_relative_to(ROOT/'.work') for path in (media,image,directory)):
         raise ValueError('use private engineer-owned work directories')
+    if bool(corpus_probe)!=bool(positive): raise ValueError('supply both evaluation inputs')
     manifest=json.loads((media/'media.json').read_text())
     if manifest['smoke_test_seed'] or not manifest.get('model_media') or sha(media/'seed.iso')!=manifest['seed_sha256']:
         raise ValueError('the paired lab needs its TLS service seed and model media')
@@ -58,8 +59,14 @@ def run(media,image,directory):
                 else: raise TimeoutError('private TLS analyst bootstrap')
                 with (directory/'xp-lab.log').open('w') as stream:
                     subprocess.run([sys.executable,str(ROOT/'vm/doctorai_lab.py'),'--image',str(image),'--relay',
-                                    '--analyst-url',endpoint,'--output',str(directory/'xp')],env=env,
+                                    '--analyst-url',endpoint,'--output',str(directory/'xp')]+
+                                   (['--corpus-probe',str(corpus_probe)] if corpus_probe else []),env=env,
                                    cwd=ROOT,check=True,stdout=stream,stderr=stream,timeout=600)
+                if corpus_probe:
+                    sys.path.insert(0,str(ROOT/'tests'))
+                    from doctor_model_evaluation import evaluate
+                    secondary=json.loads((media/'client-tokens.json').read_text())['second']
+                    evaluate(directory/'xp/corpus.json',positive,endpoint,secondary,ctx,directory/'model-evaluation.json')
             finally:
                 if vm.poll() is None:
                     with xp_lab.QMP() as q: q.call('system_powerdown')
@@ -78,4 +85,8 @@ def run(media,image,directory):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('media','image','output'): p.add_argument('--'+n,required=True,type=Path)
-    args=p.parse_args(); run(args.media.resolve(),args.image.resolve(),args.output.resolve())
+    p.add_argument('--corpus-probe',type=Path)
+    p.add_argument('--positive',type=Path)
+    args=p.parse_args()
+    run(args.media.resolve(),args.image.resolve(),args.output.resolve(),
+        args.corpus_probe.resolve() if args.corpus_probe else None,args.positive.resolve() if args.positive else None)

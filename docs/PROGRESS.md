@@ -1,5 +1,9 @@
 # Development progress
 
+## Native history, live model evaluation and recovery, 2026-11-30
+
+A private XP guest sent observations to a separate DoctorAI KVM server running local inference over authenticated TLS. Six controlled benign workloads received benign verdicts. A replay of an enrolled startup-policy violation received a suspicious verdict and no containment. A separate MP run with a deterministic verdict verified exact Undo and the native incident-history rows. A recovered agent booted in a fresh UP guest and passed its native self-test and Security Center checks. [DoctorAI build and measurements](doctorai.md)
+
 ## Verified containment and recovery, 2026-11-30
 
 In `.work/doctorai/containment-06` the native UI enrolled an inert Notepad Run entry, the entry reappeared, and the server received the repeated observation. A deterministic policy verdict caused native containment. The server recorded the result, Undo restored the original bytes and the guest shut down. The live-model server has separate evidence. The native Security Center panel and local policy exercise also passed under KVM MP and TCG. Offline recovery in a new child restored a damaged engineering copy of DoctorAI.exe and preserved the prior disk. See [DoctorAI](doctorai.md).

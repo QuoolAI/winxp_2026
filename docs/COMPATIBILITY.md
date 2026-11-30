@@ -8,6 +8,13 @@ and hardware support must cite an image hash, exact version, environment and log
 
 ## DoctorAI protection and recovery, 2026-11-30
 
+| Later environment | Evidence under `.work/doctorai/` |
+| --- | --- |
+| XP UP to separate model VM | `paired-10` verified a receipt for a real observation, a responding local model, owner-isolated corpus evaluation, normal shutdown of both VMs and a consistent analyst disk. Six benign verdicts and one suspicious verdict on the controlled policy replay. |
+| XP MP KVM, final-13 | `combined-test-mp-13` verified native enrollment, containment via a deterministic model, Undo, both history entries, incident outcome and shutdown. |
+| XP UP TCG, final-13 | `combined-test-tcg-13` recorded six native workloads, the monitoring self-test, both Control Panel surfaces and shutdown. |
+| Repaired XP UP KVM, final-13 | `recovery-13` verified both the restored and damaged bytes. `recovered-boot-13` then verified logon, the native agent, Control Panel status, Health and Updates, and shutdown. |
+
 | Evidence directory under `.work/doctorai/` | Result |
 | --- | --- |
 | `containment-06`, UP KVM | Native enrollment, positive policy fixture, matching receipt, actual registry containment, exact Undo, recorded outcome, Health and Updates panel and shutdown passed. |

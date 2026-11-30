@@ -122,6 +122,28 @@ static BOOL keys(HKEY *run, HKEY *config, BOOL write)
     return TRUE;
 }
 
+const char *doctor_policy_status(void)
+{
+    HKEY key, config;
+    Policy p;
+    LONG err;
+    const char *result="No startup entry enrolled.";
+    if (!keys(&key,&config,FALSE)) return "No accessible enrolled startup entry.";
+    EnterCriticalSection(&policy_lock);
+    if (load(config,&p)) {
+        err=RegQueryValueExW(key,p.name,NULL,NULL,NULL,NULL);
+        if (!armed(config)) result="Saved startup entry available for Undo.";
+        else if (matches(key,&p)) result="The enrolled startup entry has returned.";
+        else if (err==ERROR_FILE_NOT_FOUND)
+            result=!RegQueryValueExW(config,L"Contained",NULL,NULL,NULL,NULL) ?
+                "Startup entry contained. Undo available." : "Enrolled startup entry is disabled.";
+        else result="Current entry differs from the backup. Owner review required.";
+    }
+    LeaveCriticalSection(&policy_lock);
+    RegCloseKey(key); RegCloseKey(config);
+    return result;
+}
+
 BOOL doctor_policy_observe(char id[33])
 {
     HKEY key, config;

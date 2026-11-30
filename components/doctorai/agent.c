@@ -11,6 +11,7 @@
 #include "startup_policy.h"
 #include "sensors.h"
 #include "audit.h"
+#include "history.h"
 
 #define MAX_PROCESSES 2048
 #define WIN_SAMPLE_MS 2000
@@ -389,8 +390,8 @@ typedef struct {
 
 static Transmission pending;
 static HANDLE transmitting;
+static char history_summary[150];
 static char last_case[96] = "No investigation receipt";
-static char protection_status[128] = "No confirmed containment";
 static const char *model_status = "unknown";
 static DWORD received_at;
 
@@ -487,9 +488,10 @@ static DWORD WINAPI publish_console(void *data)
                     line[pos] = 0;
                     if (pos >= 42 && receipt(job, line, nonce)) {
                         ok = TRUE;
+                        if (job->disable) job->contained=doctor_policy_contain(job->policy);
+                        doctor_history_receipt(job->id,job->verdict,job->model,job->disable,job->contained);
                         if (job->disable) {
                             char outcome[104];
-                            job->contained = doctor_policy_contain(job->policy);
                             length = sprintf(outcome,"R1 %s %s %s\n",nonce,job->id,
                                              job->contained ? "contained" : "declined");
                             WriteFile(port,outcome,length,&sent,NULL);
@@ -532,10 +534,8 @@ static void update_status(void)
             model_status = !strcmp(pending.model, "responded") ? "model responded" : "model unavailable";
             sprintf(last_case, "Incident #%s: %s", pending.id, pending.verdict);
             received_at = now;
-            if (pending.disable) {
-                sprintf(protection_status, pending.contained ? "Contained startup entry (incident #%s). Undo available." :
-                        "Containment declined after local recheck (incident #%s).",pending.id);
-            }
+            doctor_history_summary(history_summary);
+
         } else {
             serial_status = "no matching receipt";
             model_status = "unknown";
@@ -559,13 +559,13 @@ static void update_status(void)
         "Security log reader: %s  (%lu gaps)\r\n\r\n"
         "TCP: %s   Drivers: %s   Modules: %s   Memory: %s\r\nCOM2 evidence relay: %s\r\n"
         "AI connectivity (last receipt): %s\r\n%s\r\n"
-        "Enforcement: enrolled startup entry only\r\n%s\r\n"
+        "Enforcement: enrolled startup entry only\r\n%s\r\n%s\r\n"
         "Latest observation file: %s",
         state(sample.process), sample.counts[PROCESS_START], sample.counts[PROCESS_EXIT],
         state(sample.run_key), sample.counts[RUN_CHANGED], state(sample.protected_files),
         sample.counts[FILE_CHANGED], state(sample.security_log), sample.counts[AUDIT_GAP],
         state(total.extra.tcp),state(total.extra.drivers),state(total.extra.modules),state(total.extra.memory),
-        serial_status, received_at && now - received_at > 120000 ? "stale" : model_status, last_case, protection_status, saved ? "saved in Local Application Data\\DoctorAI" : "unavailable");
+        serial_status, received_at && now - received_at > 120000 ? "stale" : model_status, last_case, doctor_policy_status(), history_summary, saved ? "saved in Local Application Data\\DoctorAI" : "unavailable");
     SetWindowTextA(status_field, text);
 }
 
@@ -582,14 +582,17 @@ static LRESULT CALLBACK dashboard(HWND window, UINT message, WPARAM wp, LPARAM l
     switch (message) {
     case WM_CREATE:
         heartbeat=RegisterWindowMessageW(L"XP25.DoctorAI.Heartbeat.1");
-        status_field = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 12, 540, 252,
+        status_field = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 12, 514, 245,
                                      window, NULL, GetModuleHandleW(NULL), NULL);
         if (!status_field || !SetTimer(window, 1, WIN_SAMPLE_MS, NULL)) return -1;
         SendMessageW(status_field, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), 1);
         CreateWindowW(L"BUTTON",L"Protect a startup entry...",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-                      12,249,175,26,window,(HMENU)410,GetModuleHandleW(NULL),NULL);
+                      12,265,175,26,window,(HMENU)410,GetModuleHandleW(NULL),NULL);
         CreateWindowW(L"BUTTON",L"Undo startup protection",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
-                      197,249,185,26,window,(HMENU)411,GetModuleHandleW(NULL),NULL);
+                      197,265,185,26,window,(HMENU)411,GetModuleHandleW(NULL),NULL);
+        CreateWindowW(L"BUTTON",L"Incident history...",WS_CHILD|WS_VISIBLE|WS_TABSTOP,386,265,135,26,
+                      window,(HMENU)412,GetModuleHandleW(NULL),NULL);
+        doctor_history_summary(history_summary);
         sample_tick = GetTickCount();
         update_status();
         return 0;
@@ -597,10 +600,12 @@ static LRESULT CALLBACK dashboard(HWND window, UINT message, WPARAM wp, LPARAM l
         if (wp == 1) update_status();
         return 0;
     case WM_COMMAND:
+        if (LOWORD(wp)==412) { doctor_history_open(window); return 0; }
         if (LOWORD(wp)==410 || LOWORD(wp)==411) {
-            if (doctor_policy_dialog(window,LOWORD(wp)==411))
-                strcpy(protection_status,LOWORD(wp)==411 ? "Owner restored the saved entry." : "Owner disabled a startup entry.");
-            else if (LOWORD(wp)==411)
+            if (doctor_policy_dialog(window,LOWORD(wp)==411)) {
+                doctor_history_policy(LOWORD(wp)==411);
+                doctor_history_summary(history_summary);
+            } else if (LOWORD(wp)==411)
                 MessageBoxW(window,L"No change was made. A different current value must be reviewed before Undo.",
                             L"DoctorAI",MB_OK|MB_ICONINFORMATION);
             return 0;
@@ -650,9 +655,10 @@ static int self_test(void)
     if (RegSetValueExW(fixture, L"Probe", 0, REG_DWORD, (const BYTE *)&fixture_value,
                        sizeof fixture_value) == ERROR_SUCCESS &&
         GetModuleFileNameW(NULL, path, ARRAYSIZE(path)) &&
-        CreateProcessW(path, args, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &child)) {
+        CreateProcessW(path, args, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &startup, &child)) {
         capture(&current, &changed, test_key);
-        if (WaitForSingleObject(child.hProcess, 6000) == WAIT_OBJECT_0) {
+        ResumeThread(child.hThread);
+        if (WaitForSingleObject(child.hProcess, 30000) == WAIT_OBJECT_0) {
             capture(&current, &ended, test_key);
             if (changed.counts[PROCESS_START] && changed.counts[RUN_CHANGED] && ended.counts[PROCESS_EXIT])
                 verdict = 0;
@@ -680,10 +686,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     int result;
     (void)previous;
     doctor_policy_init();
-    if (!lstrcmpW(args, L"--fixture-child")) {
-        Sleep(2000);
-        return 0;
-    }
+    if (!lstrcmpW(args, L"--fixture-child")) return 0;
     if (!lstrcmpW(args, L"--self-test")) return self_test();
     if (!lstrcmpW(args, L"--serial-test")) {
         capture(&current, &pending.sample, run_key);
@@ -751,7 +754,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     if (!RegisterClassW(&wc)) return 1;
     window = CreateWindowW(wc.lpszClassName, L"DoctorAI Protection Status", WS_OVERLAPPED |
                            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT,
-                           CW_USEDEFAULT, 550, 328, NULL, NULL, module, NULL);
+                           CW_USEDEFAULT, 550, 344, NULL, NULL, module, NULL);
     if (!window) return 1;
     if (!serial_feed) ShowWindow(window, show);
     while ((result = GetMessageW(&event, NULL, 0, 0)) > 0) {
