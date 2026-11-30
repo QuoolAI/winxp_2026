@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""DoctorAI's advisory analysis service. It accepts observation metadata only."""
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import ssl
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+MAX_BODY = 8192
+MAX_REPLY = 32768
+SIGNALS = {
+    'process_start': 'A process appeared in a Toolhelp snapshot.',
+    'process_exit': 'A process disappeared from a Toolhelp snapshot.',
+    'run_key_change': 'The current user Run key changed. Writer and reason are unknown.',
+    'protected_metadata_change': 'Size or modification time changed for one of the monitored system files.',
+    'audit_log_gap': 'Security audit record continuity was lost.',
+    'audit_log_cleared': 'The Security log recorded a clearing event.',
+    'audit_policy_changed': 'The Security log recorded an audit policy change.',
+    'audit_service_install_attempt': 'The Security log recorded a service installation attempt.',
+    'audit_privileged_operation': 'The Security log recorded an audited privileged operation.',
+    'audit_user_right_assigned': 'The Security log recorded assignment of a user right.',
+}
+SENSORS = ('process', 'run_key', 'protected_files', 'security_log')
+VERDICTS = ('benign', 'suspicious', 'malicious', 'insufficient')
+REVIEW = ('expected_activity', 'unexpected_activity', 'uncertain')
+PROMPT = (
+    'You are a defensive analyst reviewing aggregate Windows XP observations. '
+    'Events in the same sample may be unrelated. They lack actor and authorization attribution. '
+    'Common administrative, modding, debugging, key generation and unsigned software are not '
+    'malicious categories. Never invent evidence or propose commands. '
+    'Return JSON with exactly classification, evidence, explanation and next_step fields. '
+    'classification is benign, suspicious, malicious or insufficient. '
+    'evidence is a list of observed positive signal identifiers from this sample. '
+    'explanation is plain text up to 1200 characters. '
+    'next_step is observe, ask_owner or review. Use insufficient if collection is incomplete '
+    'and offers no basis for a meaningful conclusion.'
+)
+
+
+def validate(sample):
+    if not isinstance(sample, dict) or set(sample) != {'schema', 'seconds', 'sensors', 'signals'}:
+        raise ValueError('invalid observation envelope')
+    if type(sample['schema']) is not int or sample['schema'] != 1:
+        raise ValueError('unsupported schema')
+    if type(sample['seconds']) is not int or not 1 <= sample['seconds'] <= 3600:
+        raise ValueError('invalid observation interval')
+    sensors, signals = sample['sensors'], sample['signals']
+    if (not isinstance(sensors, dict) or set(sensors) != set(SENSORS)
+            or any(value not in ('available', 'unavailable', 'partial') for value in sensors.values())):
+        raise ValueError('invalid sensor status')
+    if (not isinstance(signals, dict) or set(signals) - SIGNALS.keys()
+            or any(type(n) is not int or not 0 <= n <= 100000 for n in signals.values())):
+        raise ValueError('invalid signal metadata')
+    return sample
+
+
+class NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class Model:
+    def __init__(self, url, name, key):
+        if url:
+            parts = urlsplit(url)
+            if (not parts.hostname or parts.username or parts.password or parts.fragment or parts.query
+                    or parts.scheme not in ('http', 'https')
+                    or (parts.scheme == 'http' and (key or parts.hostname not in ('127.0.0.1', '::1', 'localhost')))):
+                raise ValueError('use HTTPS, or anonymous loopback HTTP for a local model')
+            if not parts.path.endswith('/chat/completions') or not name:
+                raise ValueError('a Chat Completions URL and model are required')
+        self.url, self.name, self.key = url, name, key
+        self.opener = build_opener(ProxyHandler({}), NoRedirects())
+
+    def assess(self, observation, feedback):
+        if not self.url:
+            return unavailable('No model is configured.')
+        evidence = {key: {'count': count, 'meaning': SIGNALS[key]}
+                    for key, count in observation['signals'].items() if count}
+        if not evidence:
+            return unavailable('The sample contains no positive observations.')
+        body = json.dumps({
+            'model': self.name,
+            'max_tokens': 480,
+            'messages': [
+                {'role': 'system', 'content': PROMPT},
+                {'role': 'user', 'content': json.dumps({
+                    'seconds': observation['seconds'], 'sensors': observation['sensors'],
+                    'observations': evidence, 'owner_feedback_counts': feedback
+                }, sort_keys=True)},
+            ]
+        }).encode()
+        headers = {'Content-Type': 'application/json'}
+        if self.key:
+            headers['Authorization'] = 'Bearer ' + self.key
+        try:
+            with self.opener.open(Request(self.url, body, headers), timeout=8) as response:
+                raw = response.read(MAX_REPLY + 1)
+            if len(raw) > MAX_REPLY:
+                raise ValueError('response limit')
+            result = json.loads(json.loads(raw)['choices'][0]['message']['content'])
+            if set(result) != {'classification', 'evidence', 'explanation', 'next_step'}:
+                raise ValueError('unexpected response fields')
+            verdict, cited, explanation, step = (result[k] for k in
+                ('classification', 'evidence', 'explanation', 'next_step'))
+            if (verdict not in VERDICTS or step not in ('observe', 'ask_owner', 'review')
+                    or not isinstance(cited, list) or len(cited) != len(set(cited))
+                    or any(key not in evidence for key in cited) or (verdict != 'insufficient' and not cited)
+                    or not isinstance(explanation, str) or not 1 <= len(explanation) <= 1200):
+                raise ValueError('invalid assessment')
+        except (URLError, TimeoutError, OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
+            return unavailable('The model did not return a valid assessment.')
+        return {'classification': 'suspicious' if verdict == 'malicious' else verdict,
+                'model_classification': verdict, 'evidence': cited, 'explanation': explanation,
+                'next_step': 'review' if verdict == 'malicious' else step,
+                'model_status': 'responded', 'automatic_action': None}
+
+
+def unavailable(reason):
+    return {'classification': 'insufficient', 'evidence': [], 'explanation': reason,
+            'next_step': 'observe', 'model_status': 'unavailable', 'automatic_action': None}
+
+
+class Store:
+    def __init__(self, database):
+        self.db = sqlite3.connect(database)
+        self.db.execute("""CREATE TABLE IF NOT EXISTS incident (
+            id INTEGER PRIMARY KEY, owner TEXT NOT NULL,
+            observed TEXT NOT NULL, assessment TEXT NOT NULL,
+            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, feedback TEXT
+        )""")
+        self.db.execute('CREATE INDEX IF NOT EXISTS incident_owner_id ON incident(owner,id)')
+        self.db.commit()
+
+    def create(self, owner, observation, assessment):
+        with self.db:
+            return self.db.execute(
+                'INSERT INTO incident(owner,observed,assessment) VALUES (?,?,?)',
+                (owner, json.dumps(observation), json.dumps(assessment))).lastrowid
+
+    def list(self, owner):
+        return [{'id': row[0], 'created_utc': row[1], 'observation': json.loads(row[2]),
+                 'assessment': json.loads(row[3]), 'feedback': row[4]}
+                for row in self.db.execute(
+                    'SELECT id,created,observed,assessment,feedback FROM incident '
+                    'WHERE owner=? ORDER BY id DESC LIMIT 100', (owner,))]
+
+    def feedback(self, owner, incident, decision):
+        with self.db:
+            return self.db.execute('UPDATE incident SET feedback=? WHERE owner=? AND id=?',
+                                   (decision, owner, incident)).rowcount == 1
+
+    def feedback_counts(self, owner):
+        return dict(self.db.execute(
+            'SELECT feedback, count(*) FROM (SELECT feedback FROM incident WHERE owner=? '
+            'AND feedback IS NOT NULL ORDER BY id DESC LIMIT 100) GROUP BY feedback', (owner,)))
+
+
+class DoctorServer(HTTPServer):
+    tls = None
+
+    def get_request(self):
+        connection, address = super().get_request()
+        if self.tls:
+            connection.settimeout(12)
+            try:
+                connection = self.tls.wrap_socket(connection, server_side=True)
+            except OSError:
+                connection.close()
+                raise
+        return connection, address
+
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        self.request.settimeout(12)
+        super().setup()
+
+    def log_message(self, *_):
+        pass
+
+    def emit(self, status, payload):
+        raw = json.dumps(payload, ensure_ascii=True).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def owner(self):
+        values = self.headers.get_all('Authorization', [])
+        auth = values[0] if len(values) == 1 else ''
+        if not auth.startswith('Bearer ') or len(auth) > 256:
+            return None
+        digest = hashlib.sha256(auth[7:].encode()).hexdigest()
+        for owner, expected in self.server.identities.items():
+            if hmac.compare_digest(digest, expected):
+                return owner
+        return None
+
+    def do_GET(self):
+        owner = self.owner()
+        if not owner:
+            self.emit(401, {'error': 'authorization required'})
+        elif self.path == '/v1/incidents':
+            self.emit(200, {'incidents': self.server.store.list(owner)})
+        else:
+            self.emit(404, {'error': 'unknown route'})
+
+    def do_POST(self):
+        owner = self.owner()
+        if not owner:
+            self.emit(401, {'error': 'authorization required'})
+            return
+        feedback = re.fullmatch(r'/v1/incidents/([1-9][0-9]{0,17})/feedback', self.path)
+        if not feedback and self.path != '/v1/investigations':
+            self.emit(404, {'error': 'unknown route'})
+            return
+        try:
+            if self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding'):
+                raise ValueError('expected a fixed-size JSON body')
+            length = int(self.headers.get('Content-Length', '0'))
+            if len(self.headers.get_all('Content-Length', [])) != 1 or not 1 <= length <= MAX_BODY:
+                raise ValueError('body limit')
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError('truncated body')
+            data = json.loads(raw)
+            if feedback:
+                if not isinstance(data, dict) or set(data) != {'decision'} or data['decision'] not in REVIEW:
+                    raise ValueError('invalid feedback')
+                ok = self.server.store.feedback(owner, int(feedback[1]), data['decision'])
+                self.emit(200 if ok else 404, {'saved': ok})
+            else:
+                sample = validate(data)
+                assessment = self.server.model.assess(sample, self.server.store.feedback_counts(owner))
+                incident = self.server.store.create(owner, sample, assessment)
+                self.emit(201, {'id': incident, 'assessment': assessment})
+        except (ValueError, TimeoutError, RecursionError):
+            self.emit(400, {'error': 'invalid request'})
+
+
+def load_identities(path):
+    if path.stat().st_mode & 0o077:
+        raise ValueError('client identity file must be private to the server account')
+    data = json.loads(path.read_text())
+    if (not isinstance(data, dict) or not 1 <= len(data) <= 100 or
+            any(not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name) or
+                not isinstance(key, str) or not re.fullmatch(r'[a-f0-9]{64}', key)
+                for name, key in data.items()) or len(set(data.values())) != len(data)):
+        raise ValueError('expected distinct SHA-256 bearer digests keyed by owner')
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--listen', default='127.0.0.1')
+    parser.add_argument('--port', type=int, default=8785)
+    parser.add_argument('--database', required=True)
+    parser.add_argument('--clients', type=Path, required=True)
+    parser.add_argument('--cert')
+    parser.add_argument('--key')
+    args = parser.parse_args()
+    if bool(args.cert) != bool(args.key) or (args.listen != '127.0.0.1' and not args.cert):
+        parser.error('network listeners require a TLS certificate and private key')
+    os.umask(0o077)
+    identities = load_identities(args.clients)
+    model = Model(os.environ.get('DOCTORAI_MODEL_URL', ''),
+                  os.environ.get('DOCTORAI_MODEL', 'gpt-4.1-mini'),
+                  os.environ.get('DOCTORAI_MODEL_KEY', ''))
+    with DoctorServer((args.listen, args.port), Handler) as server:
+        server.identities, server.model, server.store = identities, model, Store(args.database)
+        if args.cert:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls.load_cert_chain(args.cert, args.key)
+            server.tls = tls
+        server.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

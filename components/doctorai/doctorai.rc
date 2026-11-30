@@ -1,0 +1,7 @@
+#include <windows.h>
+1 ICON "doctorai.ico"
+STRINGTABLE
+BEGIN
+    2 "DoctorAI Protection Status"
+    3 "View DoctorAI monitoring and enforcement availability."
+END

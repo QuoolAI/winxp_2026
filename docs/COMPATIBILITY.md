@@ -6,6 +6,24 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## DoctorAI Milestone 10 engineering preview, 2026-11-29
+
+This is a defensive telemetry and review checkpoint. The native preview and
+dedicated server run in disposable private overlays. The existing security
+baseline and MerlinAI Security Center settings are outside the preview changes.
+
+| Check | Recorded result |
+| --- | --- |
+| Native file and applet | NT 5.1 x86 import verification against the installed XP25 DLLs |
+| Windows sensors and boot matrix | Process appearance and exit, scratch-key notifications, Control Panel launch, and guest shutdown passed on one-vCPU KVM, two-vCPU KVM, and QEMU TCG (`kvm-up-05`, `kvm-mp-05`, `tcg-up-05`) |
+| Local artifact isolation | Native fixture round-trips its own staged file through Quarantine and verifies restored contents |
+| COM2 relay | An XP observation was forwarded from QEMU's private serial socket and recorded by a loopback analyst |
+| Analysis and ownership | Host checks cover bounded frames, evidence-only input, model verdict demotion, scoped feedback, blocked cross-owner reads and writes, and TLS certificate verification |
+| Dedicated KVM server | `server-03` analyzed a captured XP observation through a loopback Chat Completions fixture, held the proposed malicious verdict for review, and verified isolation and feedback before guest poweroff |
+| Wider acceptance | Full monitoring, system self-healing, stock Security Center replacement, and performance or accuracy across real software remain open |
+
+[Architecture and private artifacts](doctorai.md).
+
 ## QuoolAI engineering preview, 2026-11-29
 
 The preview runs in private NIC-free overlays of the frozen XP25 Aero and VGA

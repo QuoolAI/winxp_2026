@@ -2,6 +2,23 @@
 
 ## Current checkpoint
 
+2026-11-29, Milestone 10 DoctorAI engineering preview on `xp25-doctorai`.
+* Built a native NT 5.1 x86 session monitor and red-cross Control Panel
+  applet. The preview samples process changes, the current user's Run key,
+  protected-file metadata and Security audit records when available.
+* Added an independent KVM analysis server, an optional native COM2 export
+  and host relay, owner-scoped incident review and feedback, and reversible
+  isolation of locally staged review artifacts.
+* The native preview passed its guest checks on KVM UP, KVM MP and TCG.
+  One-vCPU KVM forwarded a real XP observation through the COM2 relay.
+  The NIC-free server guest submitted captured XP evidence to its loopback
+  model fixture, recorded the advisory result, and passed owner-isolation checks.
+* Aggregate evidence cannot identify a culpable actor. The analyst therefore
+  routes proposed malicious verdicts to review, and the status applet reports
+  automatic enforcement unavailable. The existing Security Center replacement
+  and installed protections were preserved.
+  [Design, operation and build evidence](doctorai.md).
+
 2026-11-29, QuoolAI engineering preview on `xp25-quoolai`.
 * Audited the installed XP25 Help components and separate Classic and themed
   frame paths. Built and import-checked an independent NT 5.1 x86 program with

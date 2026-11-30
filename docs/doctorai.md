@@ -1,0 +1,162 @@
+# DoctorAI engineering preview
+
+DoctorAI is an independent NT 5.1 x86 monitor and analysis service. The preview
+provides an XP Control Panel entry, evidence collection and transport, a
+dedicated KVM analysis guest, incident review, and local reversible isolation
+of staged artifacts. The dashboard reports the availability of each sensor
+and the absence of automatic enforcement.
+
+## XP25 monitoring and status
+
+Open **DoctorAI Protection Status** in Control Panel or launch
+`%SystemRoot%\System32\DoctorAI.exe`. The monitor runs under the current
+interactive user's token and samples approximately every two seconds.
+`Local Settings\Application Data\DoctorAI\latest.json` is replaced from a temporary file
+approximately every ten seconds. It contains the latest rolling window of
+up to 30 observations.
+
+| Source | Evidence and boundaries |
+| --- | --- |
+| Toolhelp process snapshot | Counts observed PID appearances and disappearances. Short-lived or reused PIDs can be missed. Counters do not establish identity or authorization. |
+| Current user's Run key | Registry notifications indicate activity on that key. Notifications may coalesce. The monitor leaves startup values and other users' hives alone. |
+| Protected system files | Count of changes in presence, size, or last-write timestamp for ntdll, USER32, win32k, and Winlogon. This is metadata, with no integrity verdict or writer attribution. |
+| Security event log | When the caller can access it, reads bounded batches of future records and counts audit policy changes, service installation attempts, privileged operations, user-right assignment, and audit gaps. Coverage depends on audit policy and log access. |
+
+DoctorAI uses the NT 5.1 Event Logging API and retains only designated
+event categories. Event IDs 577 and 578 indicate recorded privileged
+operations, and 601 indicates an installation attempt. Neither proves a
+successful attack. [Microsoft event monitoring reference](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor)
+
+The existing XP25 Security Center replacement lives under `components/merlin/cpl`
+and `components/merlin/app/install.c`. DoctorAI has its own native applet
+and retains that applet, its alert policy, and the system protection services.
+Consolidated status and notification integration remain open.
+
+## Evidence transport and analysis
+
+A VM can use `DoctorAI.exe --serial-feed` to write approximately one
+minute of aggregated observations to COM2. Attach COM2 to a host-owned
+QEMU Unix serial socket underneath a mode-0700 directory. The host relay
+validates each bounded JSON line and submits it to the configured analyst.
+Keep the analyst on loopback HTTP or use authenticated HTTPS for a remote
+instance. The XP executable uses Windows APIs only. The host relay and
+analysis guest run independently of it.
+
+The native payload contains sensor availability and enumerated signal counts.
+It carries no executable content, registry data, application names, paths,
+account names, command lines, or identifiers of individual subjects.
+Evidence exported to `latest.json` can also be submitted manually.
+
+`doctor.py` runs under the dedicated `doctorai` account in the server guest.
+It uses Python's standard library, keeps an SQLite incident history keyed by
+authenticated owner, and verifies bearer tokens against SHA-256 digests in
+a private server file. Configure distinct high-entropy tokens for different
+owners. The service validates certificates for outbound HTTPS requests and
+accepts remote client traffic only with an explicitly configured TLS
+certificate. The preview VM smoke run uses a NIC-free guest and loopback.
+
+Set `DOCTORAI_MODEL_URL` to an OpenAI-compatible `/v1/chat/completions`
+endpoint and `DOCTORAI_MODEL` to its model name. The default name is
+`gpt-4.1-mini`. HTTPS can use `DOCTORAI_MODEL_KEY`. Anonymous HTTP model
+connections are restricted to loopback. With no provider, an incident is
+recorded as insufficient evidence. [OpenAI model reference](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
+
+The model supplies the proposed verdict and explanation. The service checks
+that cited signals actually occurred. It presents a proposed malicious
+verdict as suspicious in this preview because the collected events lack
+actor attribution and evidence of authorization. The API exposes review
+actions and the dashboard reports automatic enforcement unavailable.
+Administrative, modding, debugging, unsigned, and key-generation software
+categories carry no classification weight.
+
+The review client uses `DOCTORAI_CLIENT_TOKEN` from the process environment.
+
+```
+python3 components/doctorai/server/doctorctl.py --server https://doctor.example submit latest.json
+python3 components/doctorai/server/doctorctl.py --server https://doctor.example review
+python3 components/doctorai/server/doctorctl.py --server https://doctor.example feedback 123 expected_activity
+```
+
+Owner feedback is counted in future model requests for that owner. It offers
+case review rather than application-level exceptions. The relay uses the same
+server and token settings and prints an incident receipt after each submission.
+Its initial implementation stops on a failed request. Queueing, reconnection,
+and end-to-end guest status acknowledgments remain open.
+
+## Reversible local review
+
+DoctorAI can move a user-staged artifact between
+`Local Settings\Application Data\DoctorAI\Review\<id>.bin` and the matching `Quarantine`
+location after local confirmation. Use `DoctorAI.exe --isolate <id>` or
+`DoctorAI.exe --restore <id>` with a 32-character lowercase hexadecimal
+case ID. The move is same-volume, rejects reparse artifacts, and refuses
+to overwrite the destination. The native fixture verifies restore by reading
+the original bytes back. This protects review artifacts separately from the
+running program or its installation. Autonomous process containment, cleanup
+of real persistence, system repair and MerlinAI repair requests are outside
+this preview.
+
+## Reproduction
+
+The worktree is `xp25-doctorai`. Source inspection uses the original
+`winxp_2026/Source/` tree. All VM state, credentials, generated binaries,
+and logs stay under the local `.work/doctorai/` directory.
+
+```
+python3 tests/test_doctorai.py -v
+python3 build/doctorai_build.py \
+  --toolchain ../xp25-quoolai/.work/toolchain/usr/bin \
+  --inventory ../xp25-quoolai/.work/quoolai-01/inventory \
+  --output .work/doctorai/build-new
+
+python3 build/doctorai_image.py \
+  --base ../winxp_2026/.work/pinball-20261126/runs/fixed-up-02/disk.qcow2 \
+  --sha256 6269acf849d5fc8733febd490aa329ee8532943644afd58809ee2a85807b7df6 \
+  --build .work/doctorai/build-new --output .work/doctorai/image-new
+
+python3 vm/doctorai_lab.py --image .work/doctorai/image-new/disk.qcow2 \
+  --output .work/doctorai/guest-new --relay
+```
+
+The XP image is a frozen overlay of the pinned engineering baseline. The
+manifest records the guest readback hashes. Use the pinned MP kernel and
+HAL for `--cpus 2`, or `--accel tcg` for software emulation. Experiments
+on the preview image use child overlays.
+
+Generate the server guest with `build/doctorai_server_media.py --base IMAGE
+--sha256 SHA256 --output .work/doctorai/server-new --smoke-test` and boot it
+with `vm/doctorai_server_lab.py .work/doctorai/server-new`. The local base
+came from the retained Ubuntu server image used for earlier infrastructure
+testing, SHA-256 `04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94`. The generated NoCloud seed stores private credentials. Smoke
+seeds add lab-only identities and a deterministic loopback model fixture.
+Use a fresh seed without `--smoke-test` when provisioning a separate analyst.
+
+Live model accuracy, false-positive rate against real categories of software,
+high-volume latency and performance, actual malware detection, attribution,
+driver/DLL/injection/network/memory sensors, and self-healing remain to be
+measured or implemented. Positive registry behavior in the lab uses a
+scratch key. The review test uses an inert file created by the fixture.
+
+
+## Local evidence
+
+- `build-05/build.json` records the NT 5.1 import checks and SHA-256 hashes.
+  The frozen UP overlay `image-up-05/disk.qcow2` is
+  `b534b5d0a7eae03e901aa8888d03f2f5ae1b8dff764674f3b31522e73fd3549f`.
+- `kvm-up-05`, `kvm-mp-05` and `tcg-up-05` passed the native fixture and
+  applet checks and shut down normally. The scripted fixture observation took
+  8.9 seconds in KVM and 12.2 seconds in TCG. These intervals include
+  launching the test through the guest UI and polling COM1.
+- `kvm-up-05/relay-review.json` shows an XP observation committed by the
+  loopback analyst under the test owner. The scripted relay receipt took
+  15.4 seconds, including guest input and launch delays. The lab used a
+  one-shot sample, with the periodic mode's long-run behavior unmeasured.
+- `server-01` verified bootstrap with the model disabled. `server-02` retained
+  a failed bootstrap trace caused by incorrectly escaped line breaks in the
+  fixture's environment file. The corrected `server-03` accepted the captured
+  XP observation, invoked the loopback model fixture, recorded the guarded
+  verdict, blocked cross-owner reads and feedback, and powered off.
+  Its frozen disk SHA-256 is
+  `5fe536f5db748058678f8c472b020d0cb5ffe032ca276cb6d2fe49c768325030`.
+
+Evidence paths are beneath `.work/doctorai/`.
