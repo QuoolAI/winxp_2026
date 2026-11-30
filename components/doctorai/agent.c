@@ -1,11 +1,15 @@
 /* DoctorAI NT 5.1 monitoring preview. Read-only collection under the caller's token. */
 #include <windows.h>
 #include <tlhelp32.h>
+#include <wincrypt.h>
+#include <string.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
 #include "review.h"
+#include "startup_policy.h"
+#include "sensors.h"
 
 #define MAX_PROCESSES 2048
 #define WIN_SAMPLE_MS 2000
@@ -19,17 +23,19 @@ static const WCHAR *const protected_files[] = {
 static const char *const signal_names[] = {
     "process_start", "process_exit", "run_key_change", "protected_metadata_change",
     "audit_log_gap", "audit_log_cleared", "audit_policy_changed", "audit_service_install_attempt",
-    "audit_privileged_operation", "audit_user_right_assigned"
+    "audit_privileged_operation", "audit_user_right_assigned",
+    "tcp_established", "driver_appeared", "module_appeared", "working_set_growth"
 };
 enum {
     PROCESS_START, PROCESS_EXIT, RUN_CHANGED, FILE_CHANGED, AUDIT_GAP, AUDIT_CLEARED,
-    AUDIT_POLICY, AUDIT_SERVICE, AUDIT_PRIVILEGE, AUDIT_RIGHT
+    AUDIT_POLICY, AUDIT_SERVICE, AUDIT_PRIVILEGE, AUDIT_RIGHT, TCP_ESTAB, DRIVER_APPEARED, MODULE_APPEARED, LARGE_GROWTH
 };
-enum { AVAILABLE, UNAVAILABLE, PARTIAL };
+
 
 typedef struct {
     DWORD counts[ARRAYSIZE(signal_names)];
     int process, run_key, protected_files, security_log;
+    ExtraSample extra;
 } Observation;
 
 typedef struct {
@@ -79,6 +85,10 @@ static void aggregate(const Observation *latest, DWORD seconds, Observation *agg
             aggregate->counts[j] += sample->counts[j];
             if (aggregate->counts[j] > 100000) aggregate->counts[j] = 100000;
         }
+        if (aggregate->extra.tcp != sample->extra.tcp) aggregate->extra.tcp=PARTIAL;
+        if (aggregate->extra.drivers != sample->extra.drivers) aggregate->extra.drivers=PARTIAL;
+        if (aggregate->extra.modules != sample->extra.modules) aggregate->extra.modules=PARTIAL;
+        if (aggregate->extra.memory != sample->extra.memory) aggregate->extra.memory=PARTIAL;
         if (aggregate->process != sample->process) aggregate->process = PARTIAL;
         if (aggregate->run_key != sample->run_key) aggregate->run_key = PARTIAL;
         if (aggregate->protected_files != sample->protected_files) aggregate->protected_files = PARTIAL;
@@ -302,6 +312,11 @@ static void capture(Monitor *monitor, Observation *sample, const WCHAR *registry
     observe_registry(monitor, sample, registry_path);
     observe_protected(monitor, sample);
     observe_audit(monitor, sample);
+    doctor_sensors(monitor->processes, monitor->process_ready ? monitor->process_count : 0, &sample->extra);
+    sample->counts[TCP_ESTAB]=sample->extra.established;
+    sample->counts[DRIVER_APPEARED]=sample->extra.driver_changes;
+    sample->counts[MODULE_APPEARED]=sample->extra.module_loads;
+    sample->counts[LARGE_GROWTH]=sample->extra.large_growth;
 }
 
 static const char *state(int value)
@@ -314,9 +329,10 @@ static int make_json(const Observation *sample, DWORD seconds, char output[MAX_S
 {
     unsigned i;
     int n = sprintf(output, "{\"schema\":1,\"seconds\":%lu,\"sensors\":{"
-        "\"process\":\"%s\",\"run_key\":\"%s\",\"protected_files\":\"%s\",\"security_log\":\"%s\"},\"signals\":{",
+        "\"process\":\"%s\",\"run_key\":\"%s\",\"protected_files\":\"%s\",\"security_log\":\"%s\",\"tcp\":\"%s\",\"drivers\":\"%s\",\"modules\":\"%s\",\"memory\":\"%s\"},\"signals\":{",
         seconds, state(sample->process), state(sample->run_key),
-        state(sample->protected_files), state(sample->security_log));
+        state(sample->protected_files), state(sample->security_log), state(sample->extra.tcp),
+        state(sample->extra.drivers),state(sample->extra.modules),state(sample->extra.memory));
     for (i = 0; i < ARRAYSIZE(signal_names); ++i)
         n += sprintf(output + n, "%s\"%s\":%lu", i ? "," : "", signal_names[i], sample->counts[i]);
     return n + sprintf(output + n, "}}\r\n");
@@ -352,17 +368,82 @@ static BOOL export_sample(const Observation *sample, DWORD seconds)
     return ok;
 }
 
-static BOOL publish_console(const Observation *sample, DWORD seconds)
+typedef struct {
+    Observation sample;
+    DWORD seconds;
+    char id[21], verdict[16], model[16], policy[33];
+    BOOL disable, contained;
+} Transmission;
+
+static Transmission pending;
+static HANDLE transmitting;
+static char last_case[96] = "No investigation receipt";
+static char protection_status[128] = "No confirmed containment";
+static const char *model_status = "unknown";
+static DWORD received_at;
+
+static BOOL request_id(char hex[33])
 {
-    HANDLE port = CreateFileW(L"COM2", GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    HCRYPTPROV provider;
+    BYTE bytes[16];
+    unsigned i;
+    BOOL ok;
+    if (!CryptAcquireContextW(&provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) return FALSE;
+    ok = CryptGenRandom(provider, sizeof bytes, bytes);
+    CryptReleaseContext(provider, 0);
+    if (!ok) return FALSE;
+    for (i = 0; i < sizeof bytes; ++i) sprintf(hex + 2*i, "%02x", bytes[i]);
+    return TRUE;
+}
+
+static BOOL receipt(Transmission *job, char *line, const char *nonce)
+{
+    char *id, *verdict, *model;
+    size_t len;
+    BOOL disable = FALSE;
+    if (strncmp(line, "D1 ", 3) || strncmp(line + 3, nonce, 32) || line[35] != ' ') return FALSE;
+    id = line + 36;
+    verdict = strchr(id, ' ');
+    if (!verdict) return FALSE;
+    *verdict++ = 0;
+    len = strlen(id);
+    if (!len || len > 19 || id[0] == '0' || strspn(id, "0123456789") != len) return FALSE;
+    model = strchr(verdict, ' ');
+    if (!model) return FALSE;
+    *model++ = 0;
+    {
+        char *action = strchr(model,' ');
+        if (action) {
+            *action++ = 0;
+            if (strcmp(verdict,"malicious") || strcmp(model,"responded") ||
+                !job->policy[0] || strncmp(action,"disable:",8) || strcmp(action+8,job->policy))
+                return FALSE;
+            disable = TRUE;
+        }
+    }
+    if ((strcmp(model, "unavailable") && strcmp(model, "responded")) ||
+        (strcmp(verdict, "insufficient") && strcmp(verdict, "benign") &&
+         strcmp(verdict, "suspicious") && strcmp(verdict, "malicious"))) return FALSE;
+    job->disable = disable;
+    strcpy(job->id, id); strcpy(job->verdict, verdict); strcpy(job->model, model);
+    return TRUE;
+}
+
+static DWORD WINAPI publish_console(void *data)
+{
+    Transmission *job = data;
+    HANDLE port = CreateFileW(L"COM2", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     COMMTIMEOUTS limits;
     DCB dcb;
-    char json[MAX_SAMPLE];
-    DWORD length, sent;
+    char frame[MAX_SAMPLE + 128], nonce[33], line[128], ch;
+    DWORD length, sent, got, start, pos = 0;
     BOOL ok = FALSE;
     if (port == INVALID_HANDLE_VALUE) return FALSE;
     ZeroMemory(&limits, sizeof limits);
-    limits.WriteTotalTimeoutConstant = 150;
+    limits.WriteTotalTimeoutConstant = 1200;
+    limits.ReadIntervalTimeout = MAXDWORD;
+    limits.ReadTotalTimeoutMultiplier = MAXDWORD;
+    limits.ReadTotalTimeoutConstant = 250;
     ZeroMemory(&dcb, sizeof dcb);
     dcb.DCBlength = sizeof dcb;
     if (GetCommState(port, &dcb)) {
@@ -375,10 +456,41 @@ static BOOL publish_console(const Observation *sample, DWORD seconds)
         dcb.fRtsControl = RTS_CONTROL_DISABLE;
         dcb.fParity = dcb.fAbortOnError = FALSE;
         if (SetCommState(port, &dcb) && SetCommTimeouts(port, &limits)) {
-            length = make_json(sample, seconds, json);
-            ok = WriteFile(port, json, length, &sent, NULL) && sent == length;
+            if (!request_id(nonce) || !PurgeComm(port, PURGE_RXCLEAR)) goto done;
+            sprintf(frame, "D1 %s ", nonce);
+            length = 36 + make_json(&job->sample, job->seconds, frame + 36);
+            if (job->policy[0]) {
+                char *version = strstr(frame, "\"schema\":1");
+                if (!version) goto done;
+                version[9] = '2';
+                /* Replace the final outer brace and CRLF. */
+                length -= 3;
+                length += sprintf(frame+length,",\"policy_id\":\"%s\"}\r\n",job->policy);
+            }
+            if (!WriteFile(port, frame, length, &sent, NULL) || sent != length) goto done;
+            start = GetTickCount();
+            while (GetTickCount() - start < 45000 && ReadFile(port, &ch, 1, &got, NULL)) {
+                if (!got) continue;
+                if (ch == '\n') {
+                    line[pos] = 0;
+                    if (pos >= 42 && receipt(job, line, nonce)) {
+                        ok = TRUE;
+                        if (job->disable) {
+                            char outcome[104];
+                            job->contained = doctor_policy_contain(job->policy);
+                            length = sprintf(outcome,"R1 %s %s %s\n",nonce,job->id,
+                                             job->contained ? "contained" : "declined");
+                            WriteFile(port,outcome,length,&sent,NULL);
+                        }
+                        break;
+                    }
+                    pos = 0;
+                } else if (ch < ' ' || ch > '~' || pos >= sizeof line - 1) break;
+                else line[pos++] = ch;
+            }
         }
     }
+done:
     CloseHandle(port);
     return ok;
 }
@@ -391,28 +503,57 @@ static void update_status(void)
     DWORD now = GetTickCount(), seconds = (now - sample_tick) / 1000;
     static unsigned ticks;
     static BOOL saved;
+    static char last_policy[33];
+    char observed_policy[33] = {0};
     sample_tick = now;
     if (!seconds || seconds > 3600) seconds = WIN_SAMPLE_MS / 1000;
     capture(&current, &sample, run_key);
+    doctor_policy_observe(observed_policy);
     aggregate(&sample, seconds, &total, &duration);
     if (!(ticks % 5)) saved = export_path[0] && export_sample(&total, duration);
     if (serial_feed && ticks == 0) serial_status = "collecting";
     ++ticks;
-    if (serial_feed && ticks % WINDOW_SAMPLES == 0)
-        serial_status = publish_console(&total, duration) ? "batch written" : "port unavailable";
+    if (transmitting && WaitForSingleObject(transmitting, 0) == WAIT_OBJECT_0) {
+        DWORD code;
+        if (GetExitCodeThread(transmitting, &code) && code == TRUE) {
+            serial_status = "analyst acknowledged";
+            model_status = !strcmp(pending.model, "responded") ? "model responded" : "model unavailable";
+            sprintf(last_case, "Incident #%s: %s", pending.id, pending.verdict);
+            received_at = now;
+            if (pending.disable) {
+                sprintf(protection_status, pending.contained ? "Contained startup entry (incident #%s). Undo available." :
+                        "Containment declined after local recheck (incident #%s).",pending.id);
+            }
+        } else {
+            serial_status = "no matching receipt";
+            model_status = "unknown";
+        }
+        CloseHandle(transmitting);
+        transmitting = NULL;
+    }
+    if (serial_feed && !transmitting && (ticks == 1 || ticks % WINDOW_SAMPLES == 0)) {
+        ZeroMemory(&pending,sizeof pending);
+        if (*observed_policy && !strcmp(observed_policy,last_policy)) strcpy(pending.policy,observed_policy);
+        pending.sample = total;
+        pending.seconds = duration;
+        transmitting = CreateThread(NULL, 0, publish_console, &pending, 0, NULL);
+        serial_status = transmitting ? "awaiting analyst" : "worker unavailable";
+    }
+    strcpy(last_policy, observed_policy);
     sprintf(text, "Monitoring active in this session\r\n\r\n"
         "Process snapshots: %s  (+%lu / -%lu)\r\n"
         "Current-user startup key: %s  (%lu changes)\r\n"
         "Protected file metadata: %s  (%lu changes)\r\n"
         "Security log reader: %s  (%lu gaps)\r\n\r\n"
-        "COM2 evidence relay: %s\r\n"
-        "AI connectivity: relay acknowledgment unavailable\r\n"
-        "Automatic enforcement: unavailable\r\n"
+        "TCP: %s   Drivers: %s   Modules: %s   Memory: %s\r\nCOM2 evidence relay: %s\r\n"
+        "AI connectivity (last receipt): %s\r\n%s\r\n"
+        "Enforcement: enrolled startup entry only\r\n%s\r\n"
         "Latest observation file: %s",
         state(sample.process), sample.counts[PROCESS_START], sample.counts[PROCESS_EXIT],
         state(sample.run_key), sample.counts[RUN_CHANGED], state(sample.protected_files),
         sample.counts[FILE_CHANGED], state(sample.security_log), sample.counts[AUDIT_GAP],
-        serial_status, saved ? "saved in Local Application Data\\DoctorAI" : "unavailable");
+        state(total.extra.tcp),state(total.extra.drivers),state(total.extra.modules),state(total.extra.memory),
+        serial_status, received_at && now - received_at > 120000 ? "stale" : model_status, last_case, protection_status, saved ? "saved in Local Application Data\\DoctorAI" : "unavailable");
     SetWindowTextA(status_field, text);
 }
 
@@ -424,17 +565,37 @@ static void release_monitor(Monitor *monitor)
 
 static LRESULT CALLBACK dashboard(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
+    static UINT heartbeat;
+    if (heartbeat && message==heartbeat) return GetTickCount()-sample_tick < 15000;
     switch (message) {
     case WM_CREATE:
-        status_field = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 12, 540, 216,
+        heartbeat=RegisterWindowMessageW(L"XP25.DoctorAI.Heartbeat.1");
+        status_field = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 12, 12, 540, 252,
                                      window, NULL, GetModuleHandleW(NULL), NULL);
         if (!status_field || !SetTimer(window, 1, WIN_SAMPLE_MS, NULL)) return -1;
         SendMessageW(status_field, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), 1);
+        CreateWindowW(L"BUTTON",L"Protect a startup entry...",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
+                      12,249,175,26,window,(HMENU)410,GetModuleHandleW(NULL),NULL);
+        CreateWindowW(L"BUTTON",L"Undo startup protection",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
+                      197,249,185,26,window,(HMENU)411,GetModuleHandleW(NULL),NULL);
         sample_tick = GetTickCount();
         update_status();
         return 0;
     case WM_TIMER:
         if (wp == 1) update_status();
+        return 0;
+    case WM_COMMAND:
+        if (LOWORD(wp)==410 || LOWORD(wp)==411) {
+            if (doctor_policy_dialog(window,LOWORD(wp)==411))
+                strcpy(protection_status,LOWORD(wp)==411 ? "Owner restored the saved entry." : "Owner disabled a startup entry.");
+            else if (LOWORD(wp)==411)
+                MessageBoxW(window,L"No change was made. A different current value must be reviewed before Undo.",
+                            L"DoctorAI",MB_OK|MB_ICONINFORMATION);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        ShowWindow(window, SW_HIDE);
         return 0;
     case WM_DESTROY:
         KillTimer(window, 1);
@@ -492,7 +653,8 @@ static int self_test(void)
     release_monitor(&current);
     RegCloseKey(fixture);
     if (RegDeleteKeyW(HKEY_CURRENT_USER, test_key) != ERROR_SUCCESS) verdict = 1;
-    if (!doctor_review_test()) verdict = 1;
+    if (!doctor_review_test() || !doctor_policy_test()) verdict = 1;
+    else serial("DOCTORAI_POLICY_ROUNDTRIP=PASS\r\n");
     serial(verdict ? "DOCTORAI_SELFTEST=FAIL\r\n" : "DOCTORAI_SELFTEST=PASS\r\n");
     return verdict;
 }
@@ -505,18 +667,46 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     MSG event;
     int result;
     (void)previous;
+    doctor_policy_init();
     if (!lstrcmpW(args, L"--fixture-child")) {
         Sleep(2000);
         return 0;
     }
     if (!lstrcmpW(args, L"--self-test")) return self_test();
     if (!lstrcmpW(args, L"--serial-test")) {
-        Observation sample;
-        capture(&current, &sample, run_key);
+        capture(&current, &pending.sample, run_key);
+        pending.seconds = 2;
         release_monitor(&current);
-        return publish_console(&sample, 2) ? 0 : 1;
+        if (!publish_console(&pending)) return 1;
+        serial("DOCTORAI_ANALYST_RECEIPT=PASS\r\n");
+        return 0;
     }
     serial_feed = !lstrcmpW(args, L"--serial-feed");
+    if (!lstrcmpW(args, L"--receipt-test")) {
+        char value[2048];
+        DWORD_PTR count;
+        HWND top = FindWindowW(L"XP25.DoctorAI.Dashboard.1", NULL);
+        HWND field = FindWindowExW(top, NULL, L"STATIC", NULL);
+        DWORD start = GetTickCount();
+        if (!top || !field) return 1;
+        do {
+            if (SendMessageTimeoutA(field, WM_GETTEXT, sizeof value, (LPARAM)value,
+                    SMTO_ABORTIFHUNG | SMTO_BLOCK, 300, &count) && count && strstr(value, "Incident #")) {
+                serial("DOCTORAI_ANALYST_RECEIPT=PASS\r\n");
+                return 0;
+            }
+            Sleep(500);
+        } while (GetTickCount()-start < 125000);
+        return 1;
+    }
+    if (!lstrcmpW(args,L"--center-test")) {
+        HWND center=FindWindowW(L"#32770",L"XP25 Security Center");
+        WCHAR caption[1000];
+        if (!center || !GetDlgItemTextW(center,431,caption,ARRAYSIZE(caption)) ||
+            !wcsstr(caption,L"Monitoring active in this session")) return 1;
+        serial("DOCTORAI_CENTER=VISIBLE\r\n");
+        return 0;
+    }
     if (!lstrcmpW(args, L"--status-test")) {
         HWND visible = FindWindowW(L"XP25.DoctorAI.Dashboard.1", L"DoctorAI Protection Status");
         if (!visible || !IsWindowVisible(visible)) return 1;
@@ -526,7 +716,16 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     if (!wcsncmp(args, L"--isolate ", 10) || !wcsncmp(args, L"--restore ", 10))
         return doctor_review_action(args + 10, args[2] == L'r') ? 0 : 1;
     single = CreateMutexW(NULL, FALSE, L"XP25.DoctorAI.Dashboard.1");
-    if (!single || GetLastError() == ERROR_ALREADY_EXISTS) return 1;
+    if (!single) return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        window = FindWindowW(L"XP25.DoctorAI.Dashboard.1", NULL);
+        if (window && !serial_feed) {
+            ShowWindow(window, SW_RESTORE);
+            SetForegroundWindow(window);
+        }
+        CloseHandle(single);
+        return window ? 0 : 1;
+    }
     sample_paths();
     ZeroMemory(&wc, sizeof wc);
     wc.hInstance = module;
@@ -538,9 +737,9 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     if (!RegisterClassW(&wc)) return 1;
     window = CreateWindowW(wc.lpszClassName, L"DoctorAI Protection Status", WS_OVERLAPPED |
                            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT,
-                           CW_USEDEFAULT, 550, 250, NULL, NULL, module, NULL);
+                           CW_USEDEFAULT, 550, 328, NULL, NULL, module, NULL);
     if (!window) return 1;
-    ShowWindow(window, show);
+    if (!serial_feed) ShowWindow(window, show);
     while ((result = GetMessageW(&event, NULL, 0, 0)) > 0) {
         TranslateMessage(&event);
         DispatchMessageW(&event);

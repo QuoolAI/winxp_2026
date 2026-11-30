@@ -6,6 +6,14 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## Dedicated model and reversible startup policy, 2026-11-29
+
+| Environment and run under `.work/doctorai/` | Observation |
+| --- | --- |
+| Dedicated KVM `server-live-02` | Captured XP observation, live local-model reply, per-owner incident restrictions, guest poweroff and disk verification passed. |
+| XP KVM MP `health-mp-02` and TCG UP `health-tcg-02` | Native reversible policy test in an isolated registry key, guarded file-review test, Control Panel launch and shutdown passed. |
+| Paired KVM `paired-04` | Analyst TLS bootstrap succeeded. XP failed preflight because of a missing image manifest. The exception and disk are retained. |
+
 ## DoctorAI Milestone 10 engineering preview, 2026-11-29
 
 This is a defensive telemetry and review checkpoint. The native preview and

@@ -5,3 +5,14 @@ BEGIN
     2 "DoctorAI Protection Status"
     3 "View DoctorAI monitoring and enforcement availability."
 END
+
+400 DIALOGEX 0,0,252,102
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Protect a startup entry"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Choose a current-user startup entry to disable. DoctorAI saves a copy for Undo. If the identical entry returns and the analyst confirms the policy violation as malicious, DoctorAI can disable it again.",-1,8,6,236,36
+    COMBOBOX 401,8,45,236,96,CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL
+    PUSHBUTTON "Disable and protect",IDOK,90,77,90,15
+    DEFPUSHBUTTON "Cancel",IDCANCEL,189,77,55,15
+END

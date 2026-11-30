@@ -8,15 +8,22 @@ import os
 import re
 import sqlite3
 import ssl
+import threading
+from socketserver import ThreadingMixIn
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_BODY = 8192
 MAX_REPLY = 32768
 SIGNALS = {
+    'tcp_established': 'A newly observed established IPv4 TCP socket. Endpoint identities are withheld.',
+    'driver_appeared': 'A loaded driver appeared between two system snapshots.',
+    'module_appeared': 'A sampled process acquired a module between observations of the same process lifetime.',
+    'working_set_growth': 'A sampled process working set grew by at least 16 MiB. This can be normal.',
     'process_start': 'A process appeared in a Toolhelp snapshot.',
     'process_exit': 'A process disappeared from a Toolhelp snapshot.',
     'run_key_change': 'The current user Run key changed. Writer and reason are unknown.',
@@ -27,6 +34,11 @@ SIGNALS = {
     'audit_service_install_attempt': 'The Security log recorded a service installation attempt.',
     'audit_privileged_operation': 'The Security log recorded an audited privileged operation.',
     'audit_user_right_assigned': 'The Security log recorded assignment of a user right.',
+}
+POLICY_SIGNALS = {
+    'owner_disabled_entry': 'The owner explicitly disabled this particular current-user startup value.',
+    'same_payload_returned': 'The disabled name, type and exact data subsequently reappeared.',
+    'confirmed_present': 'A second local observation still matched the saved entry.',
 }
 SENSORS = ('process', 'run_key', 'protected_files', 'security_log')
 VERDICTS = ('benign', 'suspicious', 'malicious', 'insufficient')
@@ -46,14 +58,19 @@ PROMPT = (
 
 
 def validate(sample):
-    if not isinstance(sample, dict) or set(sample) != {'schema', 'seconds', 'sensors', 'signals'}:
-        raise ValueError('invalid observation envelope')
-    if type(sample['schema']) is not int or sample['schema'] != 1:
+    if not isinstance(sample,dict) or type(sample.get('schema')) is not int or sample['schema'] not in (1,2):
         raise ValueError('unsupported schema')
+    fields = {'schema', 'seconds', 'sensors', 'signals'}
+    if sample['schema'] == 2:
+        fields.add('policy_id')
+        if not isinstance(sample.get('policy_id'),str) or not re.fullmatch(r'[0-9a-f]{32}',sample['policy_id']):
+            raise ValueError('invalid local policy identifier')
+    if set(sample) != fields:
+        raise ValueError('invalid observation envelope')
     if type(sample['seconds']) is not int or not 1 <= sample['seconds'] <= 3600:
         raise ValueError('invalid observation interval')
     sensors, signals = sample['sensors'], sample['signals']
-    if (not isinstance(sensors, dict) or set(sensors) != set(SENSORS)
+    if (not isinstance(sensors, dict) or set(sensors) not in (set(SENSORS), set(SENSORS)|{'tcp','drivers','modules','memory'})
             or any(value not in ('available', 'unavailable', 'partial') for value in sensors.values())):
         raise ValueError('invalid sensor status')
     if (not isinstance(signals, dict) or set(signals) - SIGNALS.keys()
@@ -85,25 +102,50 @@ class Model:
             return unavailable('No model is configured.')
         evidence = {key: {'count': count, 'meaning': SIGNALS[key]}
                     for key, count in observation['signals'].items() if count}
+        policy = observation.get('policy_id')
+        if policy:
+            evidence.update({k: {'count': 1, 'meaning': v} for k,v in POLICY_SIGNALS.items()})
         if not evidence:
             return unavailable('The sample contains no positive observations.')
-        body = json.dumps({
+        fields = {
+            'classification': {'type': 'string', 'enum': list(VERDICTS)},
+            'evidence': {'type': 'array', 'items': {'type': 'string', 'enum': sorted(evidence)}},
+            'explanation': {'type': 'string'},
+            'next_step': {'type': 'string', 'enum': ['observe', 'ask_owner', 'review']},
+        }
+        payload = {
             'model': self.name,
             'max_tokens': 480,
             'messages': [
-                {'role': 'system', 'content': PROMPT},
+                {'role': 'system', 'content': PROMPT + (
+                    ' The three policy observations refer to the same entry and record an explicit owner decision. '
+                    'Judge the repeated unauthorized startup change. Its writer and program intent are unknown.'
+                    if policy else '')},
                 {'role': 'user', 'content': json.dumps({
                     'seconds': observation['seconds'], 'sensors': observation['sensors'],
                     'observations': evidence, 'owner_feedback_counts': feedback
                 }, sort_keys=True)},
-            ]
-        }).encode()
+            ],
+            'response_format': {'type': 'json_schema', 'json_schema': {
+                'name': 'doctor_assessment', 'strict': True, 'schema': {
+                    'type': 'object', 'properties': fields, 'required': list(fields),
+                    'additionalProperties': False}}},
+        }
         headers = {'Content-Type': 'application/json'}
         if self.key:
             headers['Authorization'] = 'Bearer ' + self.key
         try:
-            with self.opener.open(Request(self.url, body, headers), timeout=8) as response:
-                raw = response.read(MAX_REPLY + 1)
+            def complete():
+                req = Request(self.url, json.dumps(payload).encode(), headers)
+                with self.opener.open(req, timeout=30) as response:
+                    return response.read(MAX_REPLY + 1)
+            try:
+                raw = complete()
+            except HTTPError as error:
+                if error.code not in (400, 422):
+                    raise
+                del payload['response_format']
+                raw = complete()
             if len(raw) > MAX_REPLY:
                 raise ValueError('response limit')
             result = json.loads(json.loads(raw)['choices'][0]['message']['content'])
@@ -118,10 +160,12 @@ class Model:
                 raise ValueError('invalid assessment')
         except (URLError, TimeoutError, OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
             return unavailable('The model did not return a valid assessment.')
-        return {'classification': 'suspicious' if verdict == 'malicious' else verdict,
+        corroborated = bool(policy and verdict == 'malicious' and set(POLICY_SIGNALS).issubset(cited))
+        return {'classification': 'suspicious' if verdict == 'malicious' and not corroborated else verdict,
                 'model_classification': verdict, 'evidence': cited, 'explanation': explanation,
                 'next_step': 'review' if verdict == 'malicious' else step,
-                'model_status': 'responded', 'automatic_action': None}
+                'model_status': 'responded',
+                'automatic_action': 'disable_enrolled_startup' if corroborated else None}
 
 
 def unavailable(reason):
@@ -131,52 +175,108 @@ def unavailable(reason):
 
 class Store:
     def __init__(self, database):
-        self.db = sqlite3.connect(database)
-        self.db.execute("""CREATE TABLE IF NOT EXISTS incident (
-            id INTEGER PRIMARY KEY, owner TEXT NOT NULL,
-            observed TEXT NOT NULL, assessment TEXT NOT NULL,
-            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, feedback TEXT
-        )""")
-        self.db.execute('CREATE INDEX IF NOT EXISTS incident_owner_id ON incident(owner,id)')
-        self.db.commit()
+        self.database = database
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS incident (
+                id INTEGER PRIMARY KEY, owner TEXT NOT NULL,
+                observed TEXT NOT NULL, assessment TEXT NOT NULL,
+                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, feedback TEXT
+            )""")
+            db.execute('CREATE INDEX IF NOT EXISTS incident_owner_id ON incident(owner,id)')
+            db.execute("""CREATE TABLE IF NOT EXISTS exception(
+                owner TEXT NOT NULL, policy TEXT NOT NULL, incident INTEGER NOT NULL,
+                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(owner,policy))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS outcome(
+                owner TEXT NOT NULL, incident INTEGER NOT NULL, result TEXT NOT NULL,
+                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(owner,incident))""")
 
     def create(self, owner, observation, assessment):
-        with self.db:
-            return self.db.execute(
+        with closing(sqlite3.connect(self.database)) as db, db:
+            return db.execute(
                 'INSERT INTO incident(owner,observed,assessment) VALUES (?,?,?)',
                 (owner, json.dumps(observation), json.dumps(assessment))).lastrowid
 
     def list(self, owner):
-        return [{'id': row[0], 'created_utc': row[1], 'observation': json.loads(row[2]),
-                 'assessment': json.loads(row[3]), 'feedback': row[4]}
-                for row in self.db.execute(
-                    'SELECT id,created,observed,assessment,feedback FROM incident '
-                    'WHERE owner=? ORDER BY id DESC LIMIT 100', (owner,))]
+        with closing(sqlite3.connect(self.database)) as db:
+            return [{'id': row[0], 'created_utc': row[1], 'observation': json.loads(row[2]),
+                     'assessment': json.loads(row[3]), 'feedback': row[4], 'outcome': row[5]}
+                    for row in db.execute(
+                        'SELECT i.id,i.created,i.observed,i.assessment,i.feedback,o.result FROM incident i '
+                        'LEFT JOIN outcome o ON o.incident=i.id AND o.owner=i.owner '
+                        'WHERE i.owner=? ORDER BY i.id DESC LIMIT 100', (owner,))]
 
     def feedback(self, owner, incident, decision):
-        with self.db:
-            return self.db.execute('UPDATE incident SET feedback=? WHERE owner=? AND id=?',
-                                   (decision, owner, incident)).rowcount == 1
+        with closing(sqlite3.connect(self.database)) as db, db:
+            return db.execute('UPDATE incident SET feedback=? WHERE owner=? AND id=?',
+                              (decision, owner, incident)).rowcount == 1
+
+    def record_outcome(self, owner, incident, result):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            row = db.execute('SELECT assessment FROM incident WHERE owner=? AND id=?',(owner,incident)).fetchone()
+            if not row or json.loads(row[0]).get('automatic_action') != 'disable_enrolled_startup':
+                return False
+            db.execute('INSERT OR IGNORE INTO outcome(owner,incident,result) VALUES(?,?,?)',(owner,incident,result))
+            return db.execute('SELECT result FROM outcome WHERE owner=? AND incident=?',
+                              (owner,incident)).fetchone()[0] == result
 
     def feedback_counts(self, owner):
-        return dict(self.db.execute(
-            'SELECT feedback, count(*) FROM (SELECT feedback FROM incident WHERE owner=? '
-            'AND feedback IS NOT NULL ORDER BY id DESC LIMIT 100) GROUP BY feedback', (owner,)))
+        with closing(sqlite3.connect(self.database)) as db:
+            return dict(db.execute(
+                'SELECT feedback, count(*) FROM (SELECT feedback FROM incident WHERE owner=? '
+                'AND feedback IS NOT NULL ORDER BY id DESC LIMIT 100) GROUP BY feedback', (owner,)))
+
+    def exceptions(self, owner):
+        with closing(sqlite3.connect(self.database)) as db:
+            return [{'policy_id':row[0],'incident':row[1],'created_utc':row[2]} for row in
+                    db.execute('SELECT policy,incident,created FROM exception WHERE owner=? ORDER BY created DESC',(owner,))]
+
+    def trusted(self, owner, policy):
+        with closing(sqlite3.connect(self.database)) as db:
+            return bool(db.execute('SELECT 1 FROM exception WHERE owner=? AND policy=?',(owner,policy)).fetchone())
+
+    def set_exception(self, owner, incident, trusted):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            row = db.execute('SELECT observed FROM incident WHERE owner=? AND id=?',(owner,incident)).fetchone()
+            policy = json.loads(row[0]).get('policy_id') if row else None
+            if not policy:
+                return False
+            if trusted:
+                db.execute('INSERT OR REPLACE INTO exception(owner,policy,incident) VALUES(?,?,?)',(owner,policy,incident))
+            else:
+                db.execute('DELETE FROM exception WHERE owner=? AND policy=?',(owner,policy))
+            return True
 
 
-class DoctorServer(HTTPServer):
+class DoctorServer(ThreadingMixIn, HTTPServer):
     tls = None
+    daemon_threads = True
 
-    def get_request(self):
-        connection, address = super().get_request()
-        if self.tls:
+    def __init__(self, *args, **kwargs):
+        self.capacity = threading.BoundedSemaphore(12)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, connection, address):
+        if not self.capacity.acquire(blocking=False):
+            self.shutdown_request(connection)
+            return
+        try:
+            super().process_request(connection,address)
+        except BaseException:
+            self.capacity.release()
+            raise
+
+    def process_request_thread(self, connection, address):
+        try:
             connection.settimeout(12)
-            try:
-                connection = self.tls.wrap_socket(connection, server_side=True)
-            except OSError:
-                connection.close()
-                raise
-        return connection, address
+            if self.tls:
+                try:
+                    connection = self.tls.wrap_socket(connection,server_side=True)
+                except OSError:
+                    connection.close()
+                    return
+            super().process_request_thread(connection,address)
+        finally:
+            self.capacity.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -211,6 +311,8 @@ class Handler(BaseHTTPRequestHandler):
         owner = self.owner()
         if not owner:
             self.emit(401, {'error': 'authorization required'})
+        elif self.path == '/v1/exceptions':
+            self.emit(200, {'exceptions': self.server.store.exceptions(owner)})
         elif self.path == '/v1/incidents':
             self.emit(200, {'incidents': self.server.store.list(owner)})
         else:
@@ -221,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
         if not owner:
             self.emit(401, {'error': 'authorization required'})
             return
-        feedback = re.fullmatch(r'/v1/incidents/([1-9][0-9]{0,17})/feedback', self.path)
+        feedback = re.fullmatch(r'/v1/incidents/([1-9][0-9]{0,17})/(feedback|exception|outcome)', self.path)
         if not feedback and self.path != '/v1/investigations':
             self.emit(404, {'error': 'unknown route'})
             return
@@ -235,14 +337,30 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw) != length:
                 raise ValueError('truncated body')
             data = json.loads(raw)
-            if feedback:
+            if feedback and feedback[2] == 'exception':
+                if not isinstance(data,dict) or set(data) != {'trusted'} or type(data['trusted']) is not bool:
+                    raise ValueError('invalid exception')
+                ok = self.server.store.set_exception(owner,int(feedback[1]),data['trusted'])
+                self.emit(200 if ok else 404, {'saved':ok})
+            elif feedback and feedback[2] == 'outcome':
+                if not isinstance(data,dict) or set(data) != {'result'} or data['result'] not in ('contained','declined'):
+                    raise ValueError('invalid outcome')
+                ok = self.server.store.record_outcome(owner,int(feedback[1]),data['result'])
+                self.emit(200 if ok else 404, {'saved':ok})
+            elif feedback:
                 if not isinstance(data, dict) or set(data) != {'decision'} or data['decision'] not in REVIEW:
                     raise ValueError('invalid feedback')
                 ok = self.server.store.feedback(owner, int(feedback[1]), data['decision'])
                 self.emit(200 if ok else 404, {'saved': ok})
             else:
                 sample = validate(data)
-                assessment = self.server.model.assess(sample, self.server.store.feedback_counts(owner))
+                feedback_counts = self.server.store.feedback_counts(owner)
+                policy = sample.get('policy_id')
+                if policy:
+                    feedback_counts['owner_trusts_this_entry'] = self.server.store.trusted(owner,policy)
+                assessment = self.server.model.assess(sample, feedback_counts)
+                if assessment['automatic_action'] and self.server.store.trusted(owner,policy):
+                    assessment.update(automatic_action=None,next_step='ask_owner')
                 incident = self.server.store.create(owner, sample, assessment)
                 self.emit(201, {'id': incident, 'assessment': assessment})
         except (ValueError, TimeoutError, RecursionError):

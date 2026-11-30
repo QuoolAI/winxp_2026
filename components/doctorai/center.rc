@@ -1,0 +1,11 @@
+430 DIALOGEX 0,0,308,224
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "XP25 Security Center"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "DoctorAI protection",-1,7,5,294,181
+    LTEXT "Checking the monitor...",431,15,18,277,160
+    PUSHBUTTON "&Protection status...",432,9,197,92,16
+    PUSHBUTTON "&MerlinAI Health and Updates",433,106,197,126,16
+    DEFPUSHBUTTON "Close",IDCANCEL,244,197,55,16
+END

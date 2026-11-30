@@ -160,3 +160,22 @@ scratch key. The review test uses an inert file created by the fixture.
   `5fe536f5db748058678f8c472b020d0cb5ffe032ca276cb6d2fe49c768325030`.
 
 Evidence paths are beneath `.work/doctorai/`.
+
+## Dedicated inference, native observations and startup protection
+
+The analyst can boot a read-only local model ISO. The recorded test uses the [Qwen2.5 1.5B Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) Q4_K_M file, SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`, and [llama.cpp b7694](https://github.com/ggml-org/llama.cpp/releases/tag/b7694). The server starts the runtime on its own loopback interface. Production-mode seeds can supply an analyst certificate and key. Private seed credentials and model media stay in the worktree's private build directory. Host commands and guest poweroff are recorded in the run directory. `server-live-02/verified.json` identifies the tested guest disk as `1d8ced679d8c67de4b20a59d4c1f520504e611e2ea6786562d2e915b4f7b7dfb`.
+
+The resident XP monitor samples process creation/termination, Run changes, file metadata, supported security audit records, new established TCPv4 tuples, driver load address changes, and one process's module list and working set each interval. Polling can miss brief events. Endpoint addresses, memory contents, registry data and filenames do not go to the model. Aggregate module or memory activity cannot establish who injected code or prove a privilege escalation.
+
+In DoctorAI Protection Status choose **Protect startup entry** to select a current-user startup value. Enrollment disables that value and journals its exact bytes. Seeing the same bytes reappear in consecutive observations creates an attributed policy case. The server accepts one reversible action when a malicious model verdict cites all three policy observations. The locally verified receipt is bound to the observation nonce and protected entry. The agent rechecks current state before changing it. User feedback and per-entry exceptions are owner-scoped. Use **Undo startup change** to restore the original. NT 5.1 registry calls cannot make a compare and delete atomic against an independent writer. No elevated repair or general process isolation is claimed.
+
+The Health and Updates engineering applet queries a live resident agent and can still launch the original Merlin interface. The offline installer checks and archives the accepted applet before staging its derived replacement. The native UI and COM2 receipt path need guest observation on each target. The stock Security Center service and antivirus provider registration are unchanged.
+
+```sh
+python3 -m unittest discover -s tests -p test_doctorai.py
+python3 build/doctorai_build.py --toolchain ../xp25-quoolai/.work/toolchain/usr/bin --inventory .work/doctorai/guest-dlls --output .work/doctorai/rebuild
+python3 vm/doctorai_server_lab.py .work/doctorai/server-live-02 --verify-stopped
+python3 vm/doctorai_pair_lab.py --help
+```
+
+Candidate overlays `center-up-05` and `center-mp-05` have SHA-256 `3f169451b211d937de408ceb5c93f89a88b4df1ddbbb641262126790d70ced97` and `a55aede7e1eee977b0b7efe29b26a656fbdca28a38cd0c546bf02b8b910dbcd7`. Both contain DoctorAI.exe `79f9910af505cd2d678fb80297c5769cf194c00f154b68afb4bad283df017b6e`. Restore uses the preserved baseline and local rollback. A population-level false-positive rate, broad self-healing and long-running performance are still unverified.

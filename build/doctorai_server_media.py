@@ -46,7 +46,7 @@ from pathlib import Path
 
 tokens = json.loads(Path('/root/doctorai-test-tokens.json').read_text())
 def call(method, route, name, payload=None):
-    conn = HTTPConnection('127.0.0.1',8785,timeout=3)
+    conn = HTTPConnection('127.0.0.1',8785,timeout=60)
     try:
         conn.request(method,route,json.dumps(payload) if payload is not None else None,
                      {'Authorization':'Bearer '+tokens[name], 'Content-Type':'application/json'})
@@ -66,7 +66,13 @@ else:
 
 sample=json.loads(Path('/root/doctorai-test-observation.json').read_text())
 code, reply=call('POST','/v1/investigations','first',sample)
-assert code==201 and reply['assessment']['classification']=='suspicious'\nassert reply['assessment']['model_classification']=='malicious'
+assert code==201 and reply['assessment']['model_status']=='responded'
+if Path('/etc/doctorai/live-model').exists():
+    assert reply['assessment']['classification'] in ('benign','suspicious','insufficient')
+    print('DOCTORAI_LIVE_MODEL '+json.dumps(reply['assessment']),flush=True)
+else:
+    assert reply['assessment']['classification']=='suspicious'
+    assert reply['assessment']['model_classification']=='malicious'
 assert reply['assessment']['automatic_action'] is None
 assert not call('GET','/v1/incidents','second')[1]['incidents']
 route='/v1/incidents/'+str(reply['id'])+'/feedback'
@@ -102,9 +108,15 @@ HTTPServer(('127.0.0.1',8786),Fixture).serve_forever()
 """
 
 
-def generate(base, expected, output, test, observation):
+def generate(base, expected, output, test, observation, model_media=None, cert=None, key=None):
     if not output.is_relative_to(ROOT/'.work') or '.work' not in base.parts or sha(base) != expected:
         raise ValueError('use a private output and a verified local server image')
+    if bool(cert) != bool(key):
+        raise ValueError('provide a TLS certificate and private key together')
+    if key and (key.stat().st_mode & 0o077 or not key.is_file()):
+        raise ValueError('TLS private key must be an owner-only file')
+    if model_media and (not model_media.is_file() or not model_media.is_relative_to(ROOT/'.work')):
+        raise ValueError('local model media must exist under .work')
     if observation and not test:
         raise ValueError('the observation input is for the smoke test only')
     data = {'schema': 1, 'seconds': 60, 'sensors': dict.fromkeys(
@@ -140,11 +152,34 @@ def generate(base, expected, output, test, observation):
 
     for path in SERVER.glob('*.py'):
         text('/opt/doctorai/'+path.name, path.read_text())
-    text('/etc/systemd/system/doctorai.service', UNIT)
+    unit = UNIT
+    if cert:
+        text('/etc/doctorai/server.crt', cert.read_text(), 'doctorai:doctorai', '0600')
+        text('/etc/doctorai/server.key', key.read_text(), 'doctorai:doctorai', '0600')
+        unit = unit.replace('--database ', '--listen 0.0.0.0 --cert /etc/doctorai/server.crt --key /etc/doctorai/server.key --database ')
+    text('/etc/systemd/system/doctorai.service', unit)
     text('/etc/doctorai/clients.json', json.dumps(hashed), 'doctorai:doctorai', '0600')
     commands = [['systemctl', 'daemon-reload'], ['systemctl', 'enable', '--now', 'doctorai.service']]
-    if test:
-        text('/root/doctorai-test-observation.json', json.dumps(data), permissions='0600')
+    if model_media:
+        text('/etc/doctorai/live-model', 'enabled')
+        text('/etc/doctorai/model.env', 'DOCTORAI_MODEL_URL=http://127.0.0.1:8786/v1/chat/completions\nDOCTORAI_MODEL=xp25-local\n')
+        text('/etc/systemd/system/doctorai-model.service', """[Unit]
+Description=Private DoctorAI model
+RequiresMountsFor=/opt/model
+[Service]
+User=doctorai
+Environment=LD_LIBRARY_PATH=/opt/model/runtime
+ExecStart=/opt/model/runtime/llama-server -m /opt/model/qwen.gguf --alias xp25-local -c 2048 -t 2 -np 1 --port 8786 --host 127.0.0.1 --temp 0 --seed 42
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+""")
+        commands.insert(1, ['systemctl','enable','--now','doctorai-model.service'])
+    if test and not model_media:
         text('/opt/doctorai/mock.py', MODEL_FIXTURE)
         text('/etc/doctorai/model.env',
              'DOCTORAI_MODEL_URL=http://127.0.0.1:8786/v1/chat/completions\nDOCTORAI_MODEL=fixture\n',
@@ -157,6 +192,16 @@ ExecStart=/usr/bin/python3 /opt/doctorai/mock.py
 NoNewPrivileges=yes
 """)
         commands.insert(1, ['systemctl', 'start', 'doctorai-fixture.service'])
+    if test:
+        text('/root/doctorai-test-observation.json', json.dumps(data), permissions='0600')
+        if model_media:
+            commands.append(['python3','-c', """import time,urllib.request
+for _ in range(90):
+    try:
+        if urllib.request.urlopen('http://127.0.0.1:8786/health',timeout=2).status == 200: break
+    except OSError: time.sleep(1)
+else: raise SystemExit('local model unavailable')
+"""])
         text('/root/doctorai-test-tokens.json', json.dumps(clients), permissions='0600')
         text('/root/doctorai-smoke.py', SMOKE, permissions='0600')
         commands.append(['sh', '-c', 'python3 /root/doctorai-smoke.py >/dev/ttyS0 2>&1 || '
@@ -165,11 +210,16 @@ NoNewPrivileges=yes
         'users': [{'name': 'doctorai', 'system': True, 'lock_passwd': True, 'shell': '/usr/sbin/nologin'}],
         'ssh_pwauth': False, 'disable_root': True, 'write_files': write_files, 'runcmd': commands
     }
+    if model_media:
+        config['mounts'] = [['LABEL=DOCTOR_MODEL','/opt/model','iso9660','ro,exec,nodev,nosuid','0','0']]
     if test:
         config['power_state'] = {'mode': 'poweroff', 'delay': 'now', 'timeout': 90, 'condition': True}
     (seed/'user-data').write_text('#cloud-config\n'+json.dumps(config))
     (seed/'meta-data').write_text('instance-id: doctorai-'+secrets.token_hex(8)+'\nlocal-hostname: doctorai\n')
-    (seed/'network-config').write_text('version: 2\nethernets: {}\n')
+    network = {'version':2,'ethernets':{}}
+    if cert:
+        network['ethernets']['analysis'] = {'match':{'name':'en*'},'dhcp4':True,'optional':True}
+    (seed/'network-config').write_text(json.dumps(network)+'\n')
     commands = [
         ['genisoimage', '-quiet', '-J', '-r', '-V', 'CIDATA', '-o', str(output/'seed.iso'), str(seed)],
         ['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', str(staged_base),
@@ -179,7 +229,8 @@ NoNewPrivileges=yes
         subprocess.run(command, check=True)
     os.chmod(output/'seed.iso', 0o600)
     result = {'commands': commands, 'base_sha256': expected, 'smoke_test_seed': test,
-              'seed_sha256': sha(output/'seed.iso')}
+              'seed_sha256': sha(output/'seed.iso'), 'model_media': str(model_media) if model_media else None,
+              'model_media_sha256': sha(model_media) if model_media else None}
     (output/'media.json').write_text(json.dumps(result, indent=2)+'\n')
 
 
@@ -190,5 +241,11 @@ if __name__ == '__main__':
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--smoke-test', action='store_true')
     p.add_argument('--observation', type=Path)
+    p.add_argument('--model-media', type=Path)
+    p.add_argument('--server-cert', type=Path)
+    p.add_argument('--server-key', type=Path)
     a = p.parse_args()
-    generate(a.base.resolve(), a.sha256, a.output.resolve(), a.smoke_test, a.observation)
+    if a.smoke_test and a.server_cert:
+        p.error('the offline smoke test uses the internal loopback listener')
+    generate(a.base.resolve(), a.sha256, a.output.resolve(), a.smoke_test, a.observation,
+             a.model_media.resolve() if a.model_media else None, a.server_cert, a.server_key)

@@ -19,6 +19,9 @@ def main():
     submit = modes.add_parser('submit')
     submit.add_argument('observation', type=Path)
     modes.add_parser('review')
+    modes.add_parser('exceptions')
+    for mode in ('trust','untrust'):
+        modes.add_parser(mode).add_argument('incident',type=int)
     feedback = modes.add_parser('feedback')
     feedback.add_argument('incident', type=int)
     feedback.add_argument('decision', choices=REVIEW)
@@ -38,13 +41,18 @@ def main():
             data = file.read(MAX_BODY + 1)
         if not data or len(data) > MAX_BODY:
             parser.error('observation file exceeds the supported limit')
+    elif args.mode == 'exceptions':
+        route = '/v1/exceptions'
+    elif args.mode in ('trust','untrust'):
+        route += f'/{args.incident}/exception'
+        data = json.dumps({'trusted':args.mode=='trust'}).encode()
     elif args.mode == 'feedback':
         route += f'/{args.incident}/feedback'
         data = json.dumps({'decision': args.decision}).encode()
     headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
     client = build_opener(ProxyHandler({}), NoRedirects())
     try:
-        with client.open(Request(args.server.rstrip('/') + route, data, headers), timeout=15) as reply:
+        with client.open(Request(args.server.rstrip('/') + route, data, headers), timeout=38) as reply:
             response = json.loads(reply.read(4 * 1024 * 1024))
     except HTTPError as error:
         print(f'DoctorAI returned HTTP {error.code}', file=sys.stderr)

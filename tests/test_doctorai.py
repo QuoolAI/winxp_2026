@@ -16,8 +16,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 SERVER = Path(__file__).resolve().parents[1] / 'components/doctorai/server'
 sys.path.insert(0, str(SERVER))
-from doctor import DoctorServer, Handler, Model, SENSORS, validate  # noqa: E402
-from doctor_relay import batches  # noqa: E402
+from doctor import DoctorServer, Handler, Model, POLICY_SIGNALS, SENSORS, Store, validate  # noqa: E402
+from doctor_relay import acknowledgment, batches, frames  # noqa: E402
 
 
 def sample(signals=None):
@@ -82,6 +82,45 @@ class DoctorTests(unittest.TestCase):
             finally:
                 http.shutdown()
                 t.join()
+
+    def test_policy_and_owner_isolation(self):
+        case='a'*32
+        obs=dict(sample(),schema=2,policy_id=case)
+        self.assertEqual(validate(obs),obs)
+        nonce=b'9'*32
+        framed=b'D1 '+nonce+b' '+json.dumps(obs).encode()+b'\r\n'
+        self.assertEqual(list(frames(BytesIO(framed))),[(nonce,obs)])
+        with HTTPServer(('127.0.0.1',0),Fixture) as fixture, tempfile.TemporaryDirectory() as folder:
+            worker=threading.Thread(target=fixture.serve_forever,daemon=True)
+            worker.start()
+            try:
+                model=Model(f'http://127.0.0.1:{fixture.server_port}/v1/chat/completions','fixture','')
+                fixture.result={'classification':'malicious','evidence':list(POLICY_SIGNALS),
+                                'explanation':'The previously disabled startup entry returned.','next_step':'review'}
+                result=model.assess(obs,{})
+                self.assertEqual(result['automatic_action'],'disable_enrolled_startup')
+                self.assertEqual(acknowledgment(nonce,{'id':9,'assessment':result},obs),
+                    b'D1 '+nonce+b' 9 malicious responded disable:'+case.encode()+b'\n')
+                with self.assertRaises(ValueError):
+                    acknowledgment(nonce,{'id':9,'assessment':result},sample())
+                fixture.result['evidence'].pop()
+                self.assertIsNone(model.assess(obs,{})['automatic_action'])
+                store=Store(str(Path(folder)/'db'))
+                incident=store.create('first',obs,result)
+                self.assertFalse(store.set_exception('other',incident,True))
+                self.assertTrue(store.set_exception('first',incident,True))
+                self.assertTrue(store.trusted('first',case))
+                self.assertFalse(store.trusted('other',case))
+                self.assertTrue(store.set_exception('first',incident,False))
+                self.assertFalse(store.trusted('first',case))
+                self.assertFalse(store.record_outcome('other',incident,'contained'))
+                self.assertTrue(store.record_outcome('first',incident,'contained'))
+                self.assertTrue(store.record_outcome('first',incident,'contained'))
+                self.assertFalse(store.record_outcome('first',incident,'declined'))
+                self.assertEqual(store.list('first')[0]['outcome'],'contained')
+            finally:
+                fixture.shutdown()
+                worker.join()
 
     @unittest.skipUnless(shutil.which('openssl'), 'OpenSSL generates the private fixture certificate')
     def test_tls_requires_a_trusted_certificate(self):

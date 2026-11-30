@@ -50,16 +50,26 @@ def build(toolchain, inventory, out):
                '-fno-stack-protector']
     exports = out/'applet.def'
     exports.write_text('EXPORTS\nCPlApplet=CPlApplet@16\n')
+    from merlin_build import merlin_icon
+    merlin_icon(out/'merlin.ico')
+    cpl = ROOT/'components/merlin/cpl'
+    center_resources = out/'center.o'
+    merged_rc = out/'center.rc'
+    merged_rc.write_text((cpl/'cpl.rc').read_text()+'\n'+(SOURCE/'center.rc').read_text())
+    run(windres,'--preprocessor',cc,'--preprocessor-arg=-E','--preprocessor-arg=-xc-header',
+        '--preprocessor-arg=-DRC_INVOKED','-I',out,'-I',cpl,'-i',merged_rc,'-o',center_resources)
     definitions = {
         'DoctorAI.exe': ['-mwindows', '-Wl,--entry,_XP25MingwEntry@0',
-                         ROOT/'build/ai_mingw_entry.c', SOURCE/'agent.c', SOURCE/'review.c'],
+                         ROOT/'build/ai_mingw_entry.c', SOURCE/'agent.c', SOURCE/'review.c', SOURCE/'startup_policy.c', SOURCE/'sensors.c'],
+        'MerlinAI.cpl': ['-shared','-DXP25_DOCTOR_CENTER','-Wl,--entry,_DllMain@12',exports,
+                         cpl/'cpl.c',SOURCE/'center.c'],
         'DoctorAI.cpl': ['-shared', '-Wl,--entry,_DllMain@12', exports, SOURCE/'status.c']
     }
     try:
         for name, args in definitions.items():
             binary = out/name
-            run(cc, *options, *args, resource, '-o', binary, '-luser32', '-lgdi32',
-                '-ladvapi32', '-lshell32', '-lkernel32', '-lmsvcrt', '-lgcc')
+            run(cc, *options, *args, center_resources if name=='MerlinAI.cpl' else resource, '-o', binary, '-luser32', '-lgdi32',
+                '-ladvapi32', '-lpsapi', '-liphlpapi', '-lshell32', '-lkernel32', '-lmsvcrt', '-lgcc')
             targets[name] = {'sha256': ai_build.digest(binary), 'imports': ai_build.verify(objdump, binary, {})}
     finally:
         (out/'build.json').write_text(json.dumps({'commands': commands, 'targets': targets,

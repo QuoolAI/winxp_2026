@@ -1,6 +1,10 @@
 # Development progress
 
-## Current checkpoint
+## DoctorAI analyst and startup protection, 2026-11-29
+
+A dedicated KVM analyst booted with a local Qwen model, evaluated an XP observation, enforced owner isolation and powered off. The native agent now samples driver, module, working set and IPv4 TCP changes. A user can enroll a single disabled startup entry for reversible containment. Native policy exercises passed in XP on KVM MP and TCG. [DoctorAI](doctorai.md) records the image inputs and verification boundaries.
+
+## Earlier preview
 
 2026-11-29, Milestone 10 DoctorAI engineering preview on `xp25-doctorai`.
 * Built a native NT 5.1 x86 session monitor and red-cross Control Panel

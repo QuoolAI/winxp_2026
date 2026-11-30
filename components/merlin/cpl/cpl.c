@@ -10,6 +10,9 @@
 #include "resource.h"
 
 static HINSTANCE module;
+#ifdef XP25_DOCTOR_CENTER
+BOOL DoctorCenterHandled(HINSTANCE instance, HWND owner);
+#endif
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
@@ -72,6 +75,9 @@ LONG CALLBACK CPlApplet(HWND owner, UINT msg, LPARAM p1, LPARAM p2)
         return 0;
     }
     case CPL_DBLCLK:
+#ifdef XP25_DOCTOR_CENTER
+        if (DoctorCenterHandled(module, owner)) return 0;
+#endif
         start_merlin(owner);
         return 0;
     case CPL_STOP:

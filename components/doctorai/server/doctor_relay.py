@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -12,14 +13,43 @@ from urllib.request import ProxyHandler, Request, build_opener
 from doctor import MAX_BODY, NoRedirects, validate
 
 
-def batches(reader):
+def frames(reader):
     while True:
         line = reader.readline(MAX_BODY + 1)
         if not line:
             return
         if len(line) > MAX_BODY or not line.endswith(b'\n'):
             raise ValueError('invalid serial frame length')
-        yield validate(json.loads(line))
+        nonce = None
+        if line.startswith(b'D1 '):
+            prefix = re.fullmatch(rb'D1 ([0-9a-f]{32}) (.+)\r?\n', line)
+            if not prefix:
+                raise ValueError('invalid tagged observation')
+            nonce, line = prefix[1], prefix[2]
+        yield nonce, validate(json.loads(line))
+
+
+def batches(reader):
+    for _, sample in frames(reader):
+        yield sample
+
+
+def acknowledgment(nonce, receipt, sample):
+    case = receipt.get('id')
+    assessment = receipt.get('assessment')
+    if type(case) is not int or not 0 < case < 2**63 or not isinstance(assessment, dict):
+        raise ValueError('invalid incident receipt')
+    verdict, model = assessment.get('classification'), assessment.get('model_status')
+    if verdict not in ('benign', 'suspicious', 'malicious', 'insufficient') or model not in ('responded', 'unavailable'):
+        raise ValueError('invalid analyst status')
+    action = assessment.get('automatic_action')
+    suffix = ''
+    if action is not None:
+        if (sample['schema'] != 2 or verdict != 'malicious' or model != 'responded' or
+                action != 'disable_enrolled_startup'):
+            raise ValueError('inconsistent containment plan')
+        suffix = ' disable:' + sample['policy_id']
+    return b'D1 ' + nonce + f' {case} {verdict} {model}{suffix}\n'.encode('ascii')
 
 
 def forward(path, server, token, once):
@@ -38,15 +68,31 @@ def forward(path, server, token, once):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.connect(str(path))
         with connection.makefile('rb') as reader:
-            for sample in batches(reader):
+            for nonce, sample in frames(reader):
                 body = json.dumps(sample).encode()
                 request = Request(server.rstrip('/')+'/v1/investigations', data=body, headers=headers)
-                with client.open(request, timeout=15) as response:
+                with client.open(request, timeout=38) as response:
                     if response.status != 201:
                         raise RuntimeError('server did not record incident')
                     receipt = json.loads(response.read(32768))
                 if type(receipt.get('id')) is not int:
                     raise ValueError('invalid incident receipt')
+                if nonce is not None:
+                    connection.sendall(acknowledgment(nonce, receipt, sample))
+                    if receipt['assessment'].get('automatic_action'):
+                        connection.settimeout(20)
+                        try:
+                            outcome = reader.readline(129)
+                        finally:
+                            connection.settimeout(None)
+                        match = re.fullmatch(rb'R1 ([0-9a-f]{32}) ([1-9][0-9]{0,18}) (contained|declined)\n',outcome)
+                        if not match or match[1] != nonce or int(match[2]) != receipt['id']:
+                            raise ValueError('missing correlated local containment outcome')
+                        body = json.dumps({'result':match[3].decode('ascii')}).encode()
+                        url = server.rstrip('/')+f"/v1/incidents/{receipt['id']}/outcome"
+                        with client.open(Request(url,body,headers),timeout=10) as saved:
+                            if saved.status != 200:
+                                raise ValueError('analyst did not record local outcome')
                 submitted += 1
                 print(json.dumps({'doctorai_incident_id': receipt['id']}), flush=True)
                 if once:

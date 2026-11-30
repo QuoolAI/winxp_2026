@@ -9,7 +9,7 @@ from pathlib import Path
 from install_branding_overlay import lab, sha
 
 ROOT = Path(__file__).resolve().parents[1]
-NATIVE = ('DoctorAI.exe', 'DoctorAI.cpl')
+NATIVE = ('DoctorAI.exe', 'DoctorAI.cpl', 'MerlinAI.cpl')
 
 
 def stage(base, expected, build, out, mp_kernel=None, mp_hal=None):
@@ -33,7 +33,21 @@ def stage(base, expected, build, out, mp_kernel=None, mp_hal=None):
     try:
         os.chdir(out)
         lab.run(['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', base, disk])
+        startup = out/'DoctorAI.cmd'
+        startup.write_bytes(b'@echo off\r\nstart "" "%SystemRoot%\\system32\\DoctorAI.exe" --serial-feed\r\n')
+        startup_path = '/Documents and Settings/All Users/Start Menu/Programs/Startup/DoctorAI.cmd'
         with lab.partition(disk, True) as device:
+            lab.run(['ntfscp', '-t', device, startup, startup_path])
+            if lab.run(['ntfscat', device, startup_path]) != startup.read_bytes():
+                raise ValueError('monitor startup readback mismatch')
+            original_cpl = lab.run(['ntfscat', device, '/WINDOWS/system32/MerlinAI.cpl'])
+            if hashlib.sha256(original_cpl).hexdigest() != '6c5fda3baa330d32b5c9f5c5d5ed03e143ef861356a75d9bf1e1da82bf12572a':
+                raise ValueError('unexpected installed XP25 Health and Updates applet')
+            backup=out/'merlin-center-before.cpl'
+            backup.write_bytes(original_cpl)
+            lab.run(['ntfscp','-t',device,backup,'/xp25/merlin-center-before.cpl'])
+            if lab.run(['ntfscat',device,'/xp25/merlin-center-before.cpl']) != original_cpl:
+                raise ValueError('original applet backup readback mismatch')
             for name, path in files.items():
                 target = '/WINDOWS/system32/' + name
                 lab.run(['ntfscp', '-t', device, path, target])
@@ -44,7 +58,7 @@ def stage(base, expected, build, out, mp_kernel=None, mp_hal=None):
     finally:
         os.chdir(old)
     manifest = {'base': str(base), 'base_sha256': expected, 'disk_sha256': sha(disk),
-                'files': {name: sha(path) for name, path in files.items()}}
+                'startup_sha256': sha(startup), 'files': {name: sha(path) for name, path in files.items()}}
     (out/'image.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 

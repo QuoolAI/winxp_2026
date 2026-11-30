@@ -21,7 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def local_analyst(directory):
+def local_analyst(directory, model_port=None, external=None):
+    location = ROOT / 'components/doctorai/server'
+    if external:
+        if not external.startswith('https://127.0.0.1:') or not os.environ.get('DOCTORAI_CLIENT_TOKEN'):
+            raise ValueError('the paired lab expects an authenticated local TLS forward')
+        yield location, os.environ.copy(), external
+        return
     tokens = secrets.token_hex(32)
     clients = directory/'relay-clients.json'
     clients.write_text(json.dumps({'guest': hashlib.sha256(tokens.encode()).hexdigest()}))
@@ -30,6 +36,9 @@ def local_analyst(directory):
         port = probe.server_port
     location = ROOT / 'components/doctorai/server'
     env = {**os.environ, 'DOCTORAI_MODEL_URL': '', 'DOCTORAI_MODEL_KEY': '', 'DOCTORAI_CLIENT_TOKEN': tokens}
+    if model_port:
+        env['DOCTORAI_MODEL_URL'] = f'http://127.0.0.1:{model_port}/v1/chat/completions'
+        env['DOCTORAI_MODEL'] = 'xp25-local'
     url = f'http://127.0.0.1:{port}'
     with (directory/'analyst.log').open('w') as analyst_log:
         with subprocess.Popen([sys.executable, str(location/'doctor.py'), '--port', str(port),
@@ -42,7 +51,7 @@ def local_analyst(directory):
                         conn.request('GET', '/v1/incidents')
                         if conn.getresponse().status == 401:
                             break
-                    except ConnectionRefusedError:
+                    except (ConnectionRefusedError, TimeoutError):
                         time.sleep(.05)
                     finally:
                         conn.close()
@@ -54,19 +63,22 @@ def local_analyst(directory):
                 service.wait(timeout=10)
 
 
-def relay_observation(session, directory):
+def relay_observation(session, directory, model_port, external=None):
     socket_path = directory/'doctor.sock'
-    with local_analyst(directory) as (location, env, url):
+    with local_analyst(directory, model_port, external) as (location, env, url):
         command = [sys.executable, str(location/'doctor_relay.py'), '--socket', str(socket_path),
-                   '--server', url, '--once']
+                   '--server', url]
         (directory/'relay-command.json').write_text(json.dumps(command, indent=2)+'\n')
         with (directory/'relay-receipt.log').open('w') as log:
             with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT) as relay:
                 try:
                     # The guest monitor observes its real local state and writes COM2.
-                    session.command('DoctorAI.exe --serial-test')
-                    if relay.wait(timeout=20):
-                        raise RuntimeError('COM2 relay failed')
+                    start = len(session.serial())
+                    session.command('DoctorAI.exe --receipt-test')
+                    session.expect('DOCTORAI_ANALYST_RECEIPT=PASS', start, timeout=140)
+                    if relay.poll() is not None:
+                        raise RuntimeError('relay exited before receipt verification')
+                    session.shot('doctorai-receipt')
                 finally:
                     if relay.poll() is None:
                         relay.terminate()
@@ -74,14 +86,17 @@ def relay_observation(session, directory):
         result = subprocess.check_output([sys.executable, str(location/'doctorctl.py'),
                                           '--server', url, 'review'], env=env)
         review = json.loads(result)
-        receipt = json.loads((directory/'relay-receipt.log').read_text())
-        if (len(review['incidents']) != 1 or review['incidents'][0]['id'] != receipt['doctorai_incident_id']
+        receipts = [json.loads(row)['doctorai_incident_id'] for row in
+                    (directory/'relay-receipt.log').read_text().splitlines()]
+        if (not review['incidents'] or review['incidents'][0]['id'] not in receipts
                 or review['incidents'][0]['assessment']['automatic_action'] is not None):
             raise RuntimeError('the serialized observation did not produce the expected incident')
+        if (model_port or external) and not any(i['assessment']['model_status'] == 'responded' for i in review['incidents']):
+            raise RuntimeError('missing configured model response')
         (directory/'relay-review.json').write_bytes(result)
 
 
-def test(image, output, accel, cpus, relay):
+def test(image, output, accel, cpus, relay, model_port=None, external=None):
     if any(not path.is_relative_to(ROOT/'.work') for path in (image, output)):
         raise ValueError('use private .work files')
     manifest = json.loads((image.parent/'image.json').read_text())
@@ -111,16 +126,26 @@ def test(image, output, accel, cpus, relay):
             session = QuoolLab(output, q, scale)
             session.ui.key('esc', 'esc')
             started = time.monotonic()
-            session.command('DoctorAI.exe --self-test', 'DOCTORAI_SELFTEST=PASS')
+            # One test process emits all three results, including its reversible
+            # registry transaction. Flushes can be slow on a busy host disk.
+            session.command('DoctorAI.exe --self-test')
+            session.expect('DOCTORAI_SELFTEST=PASS',timeout=85)
+            session.expect('DOCTORAI_POLICY_ROUNDTRIP=PASS',timeout=3)
             checks['process_registry_and_review_selftest'] = True
             checks['script_observed_ms'] = round((time.monotonic()-started)*1000)
             session.command('control DoctorAI.cpl')
             session.command('DoctorAI.exe --status-test', 'DOCTORAI_STATUS=VISIBLE')
             checks['control_panel_launch'] = True
             session.shot('doctorai-status')
+            mark=len(session.serial())
+            session.command('control MerlinAI.cpl')
+            session.command('DoctorAI.exe --center-test','DOCTORAI_CENTER=VISIBLE')
+            session.shot('xp25-security-center')
+            session.ui.key('esc')
+            checks['health_and_updates_security_center']=True
             if relay:
                 started = time.monotonic()
-                relay_observation(session, output)
+                relay_observation(session, output, model_port, external)
                 checks['com2_relay_to_local_analyst'] = True
                 checks['script_relay_observed_ms'] = round((time.monotonic()-started)*1000)
             power_off(session.ui)
@@ -142,5 +167,7 @@ if __name__ == '__main__':
     parser.add_argument('--accel', choices=('kvm', 'tcg'), default='kvm')
     parser.add_argument('--cpus', choices=(1, 2), type=int, default=1)
     parser.add_argument('--relay', action='store_true')
+    parser.add_argument('--model-port', type=int, help='private loopback model named xp25-local')
+    parser.add_argument('--analyst-url',help='private forwarded TLS endpoint of the separate analysis guest')
     args = parser.parse_args()
-    test(args.image.resolve(), args.output.resolve(), args.accel, args.cpus, args.relay)
+    test(args.image.resolve(), args.output.resolve(), args.accel, args.cpus, args.relay, args.model_port, args.analyst_url)
