@@ -36,6 +36,8 @@ void qua_settings_load(QuaSettings *settings)
                              ARRAYSIZE(settings->endpoint), path);
     GetPrivateProfileStringW(L"AI", L"Model", QUA_DEFAULT_MODEL, settings->model,
                              ARRAYSIZE(settings->model), path);
+    GetPrivateProfileStringW(L"Compatibility", L"OriginalHelp", L"", settings->native_help,
+                             ARRAYSIZE(settings->native_help), path);
     settings->enabled = GetPrivateProfileIntW(L"AI", L"Enabled", 0, path) == 1;
 }
 
@@ -106,6 +108,7 @@ BOOL qua_settings_save(const QuaSettings *settings, const WCHAR *key, BOOL clear
     ok = WritePrivateProfileStringW(L"AI", L"Endpoint", settings->endpoint, temp) &&
          WritePrivateProfileStringW(L"AI", L"Model", settings->model, temp) &&
          WritePrivateProfileStringW(L"AI", L"Enabled", settings->enabled ? L"1" : L"0", temp) &&
+         WritePrivateProfileStringW(L"Compatibility", L"OriginalHelp", settings->native_help, temp) &&
          update_key(settings->endpoint, key, clear_key) &&
          MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok) DeleteFileW(temp);
@@ -127,8 +130,8 @@ static BOOL build_body(const QuaRequest *request, XP25_BUF *body)
         "Describe what it is, what it does, and when it makes sense to change it. "
         "Give troubleshooting only when relevant. Use the offline reference when supplied. "
         "Distinguish inference from verified behavior. If the setting cannot be identified, say so. "
-        "Do not invent XP25 capabilities or suggest commands that change security policy.";
-    char prompt[1500], model[301];
+        "Stay within the selected interface help topic, including on follow-up questions. Do not invent XP25 capabilities or suggest commands that change security policy.";
+    char prompt[1500], model[401], question[965];
     XP25_JW writer;
     if (!qua_prompt(&request->context, request->mode, prompt, sizeof prompt) ||
         !WideCharToMultiByte(CP_UTF8, 0, request->settings.model, -1, model, sizeof model, NULL, NULL))
@@ -139,6 +142,11 @@ static BOOL build_body(const QuaRequest *request, XP25_BUF *body)
     xp25_jw_key(&writer, "messages"); xp25_jw_arr(&writer);
     message(&writer, "system", instructions);
     message(&writer, "user", prompt);
+    if (request->question[0]) {
+        if (!WideCharToMultiByte(CP_UTF8,0,request->question,-1,question,sizeof question,NULL,NULL))
+            return FALSE;
+        message(&writer, "user", question);
+    }
     xp25_jw_end(&writer);
     xp25_jw_key(&writer, "max_tokens"); xp25_jw_u64(&writer, 450);
     xp25_jw_end(&writer);

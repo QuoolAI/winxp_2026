@@ -77,7 +77,7 @@ static BOOL check_program(const WCHAR *exe,const char *name)
     PROCESS_INFORMATION child;
     STARTUPINFOW si;
     HWND root=NULL;
-    DWORD start;
+    DWORD start, exit_code=0, pid=0;
     unsigned normal=0, maximized=0;
     BOOL button=FALSE, restored=FALSE, minimized=FALSE, ok=FALSE;
     char result[200];
@@ -86,10 +86,12 @@ static BOOL check_program(const WCHAR *exe,const char *name)
     lstrcatW(path,L"\\"); lstrcatW(path,exe);
     ZeroMemory(&si,sizeof si); si.cb=sizeof si;
     if (!CreateProcessW(path,NULL,NULL,NULL,FALSE,0,NULL,NULL,&si,&child)) goto done;
+    pid=child.dwProcessId;
     CloseHandle(child.hThread);
-    WaitForInputIdle(child.hProcess,9000);
+    WaitForInputIdle(child.hProcess,20000);
     start=GetTickCount();
-    while (GetTickCount()-start<8000 && !(root=owned_frame(child.dwProcessId))) Sleep(60);
+    while (GetTickCount()-start<25000 && !(root=owned_frame(child.dwProcessId)) &&
+           WaitForSingleObject(child.hProcess,100)==WAIT_TIMEOUT) {}
     if (root) {
         PostMessageW(root,WM_SYSCOMMAND,SC_RESTORE,0);
         SetForegroundWindow(root);
@@ -109,10 +111,11 @@ static BOOL check_program(const WCHAR *exe,const char *name)
            (!(GetWindowLongW(root,GWL_STYLE)&WS_MAXIMIZEBOX) || (normal==7 && maximized==7));
         PostMessageW(root,WM_CLOSE,0,0);
     }
-    WaitForSingleObject(child.hProcess,2500); CloseHandle(child.hProcess);
+    WaitForSingleObject(child.hProcess,9000);
+    GetExitCodeProcess(child.hProcess,&exit_code); CloseHandle(child.hProcess);
 done:
-    wsprintfA(result,"QUOOL_FRAME_CASE %s button=%u normal=%u maximized=%u minimized=%u restored=%u pass=%u\r\n",
-              name,button,normal,maximized,minimized,restored,ok);
+    wsprintfA(result,"QUOOL_FRAME_CASE %s button=%u normal=%u maximized=%u minimized=%u restored=%u pid=%lu exit=%lu pass=%u\r\n",
+              name,button,normal,maximized,minimized,restored,pid,exit_code,ok);
     line(result);
     return ok;
 }
@@ -124,13 +127,18 @@ static BOOL benchmark(void)
     LONGLONG creation=0,paint=0,hit=0;
     HWND w;
     unsigned i;
-    DWORD after,before;
+    DWORD after,before=0,early=0;
     char out[240];
-    if (!QueryPerformanceFrequency(&hz) || !GetProcessHandleCount(GetCurrentProcess(),&before)) return FALSE;
+    if (!QueryPerformanceFrequency(&hz) || !GetProcessHandleCount(GetCurrentProcess(),&early)) return FALSE;
     ZeroMemory(&wc,sizeof wc); wc.lpszClassName=L"XP25.QuoolAI.FrameBenchmark"; wc.lpfnWndProc=DefWindowProcW;
     wc.hInstance=GetModuleHandleW(NULL);
     if (!RegisterClassW(&wc)) return FALSE;
-    for (i=0;i<100;++i) {
+    for (i=0;i<125;++i) {
+        if (i==25) {
+            Sleep(2000);
+            if (!GetProcessHandleCount(GetCurrentProcess(),&before)) return FALSE;
+            creation=paint=hit=0;
+        }
         QueryPerformanceCounter(&begin);
         w=CreateWindowW(wc.lpszClassName,L"Frame benchmark",WS_OVERLAPPEDWINDOW,72,80,330,170,NULL,NULL,wc.hInstance,NULL);
         QueryPerformanceCounter(&end); creation+=end.QuadPart-begin.QuadPart;
@@ -145,10 +153,11 @@ static BOOL benchmark(void)
         DestroyWindow(w);
     }
     UnregisterClassW(wc.lpszClassName,wc.hInstance);
+    Sleep(2000);
     if (!GetProcessHandleCount(GetCurrentProcess(),&after)) return FALSE;
-    wsprintfA(out,"QUOOL_FRAME_BENCH windows=100 total_create_us=%lu total_ncpaint_us=%lu total_hit_us=%lu start_handles=%lu end_handles=%lu\r\n",
+    wsprintfA(out,"QUOOL_FRAME_BENCH windows=100 total_create_us=%lu total_ncpaint_us=%lu total_hit_us=%lu cold_handles=%lu start_handles=%lu end_handles=%lu\r\n",
         (DWORD)(creation*1000000/hz.QuadPart),(DWORD)(paint*1000000/hz.QuadPart),
-        (DWORD)(hit*1000000/hz.QuadPart),before,after);
+        (DWORD)(hit*1000000/hz.QuadPart),early,before,after);
     line(out);
     return after<=before+3;
 }

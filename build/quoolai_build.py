@@ -53,9 +53,9 @@ def build(toolchain, guest_modules, output, tls=None):
          '--preprocessor-arg=-DRC_INVOKED', '-I', output, '-I', COMPONENT, '-i',
          COMPONENT / 'quoolai.rc', '-o', resource])
     targets = {
-        'QuoolAI.exe': ([COMPONENT / (name + '.c') for name in ('main', 'target', 'context', 'provider', 'caption')] +
+        'QuoolAI.exe': ([COMPONENT / (name + '.c') for name in ('main', 'target', 'context', 'provider', 'caption', 'accessibility')] +
                         [SHARED / (name + '.c') for name in ('xp25_base', 'xp25_json')],
-                        ['uxtheme', 'gdi32', 'shell32', 'comctl32', 'winhttp', 'psapi', 'version', 'advapi32'], [resource]),
+                        ['oleacc', 'oleaut32', 'ole32', 'uuid', 'uxtheme', 'gdi32', 'shell32', 'comctl32', 'winhttp', 'psapi', 'version', 'advapi32'], [resource]),
         'quool_probe.exe': ([ROOT / 'tests/guest/quool_probe.c', ROOT / 'tests/guest/quool_frames.c'], ['psapi', 'advapi32', 'gdi32', 'shell32', 'ws2_32'], [])
     }
     if tls:

@@ -11,16 +11,33 @@
 #define QUA_TRAY (WM_APP + 6)
 #define TIMER_SELECTION 1
 #define TIMER_NETWORK 2
+#define TIMER_ACCESSIBILITY 3
 #define ID_TRAY_HELP 300
 #define ID_TRAY_EXIT 301
 #define CACHE_SLOTS 16
 
 typedef struct {
     QuaContext context;
-    unsigned mode;
+    unsigned mode, revision;
+    WCHAR endpoint[430], model[100];
     BOOL filled;
     WCHAR text[QUA_ARTICLE_MAX];
 } CacheEntry;
+
+static HANDLE access_worker;
+static DWORD access_started;
+static QuaContext access_context;
+static RECT access_rect;
+static HWND access_root, access_item;
+
+static void stop_access(void)
+{
+    if (access_worker) {
+        if (WaitForSingleObject(access_worker,0)==WAIT_TIMEOUT) TerminateProcess(access_worker,0);
+        CloseHandle(access_worker);
+        access_worker=NULL;
+    }
+}
 
 static HINSTANCE instance;
 static HWND broker, article, outline, target, last_target;
@@ -39,10 +56,80 @@ static HANDLE worker;
 static unsigned view_mode, cache_slot;
 static CacheEntry cache[CACHE_SLOTS];
 static BOOL network_visible;
+static WCHAR followup[241];
+static const WCHAR cache_key[]=L"Software\\XP25\\QuoolAI\\Cache2";
 static int initial_width, initial_height;
 static const int layout_ids[] = {ID_TITLE, ID_SOURCE, ID_TOPICS, ID_TEXT,
-    ID_SELECT, ID_DETAILS, ID_TROUBLE, ID_RELATED, ID_AI, ID_SETTINGS_BUTTON, IDCANCEL};
+    ID_SELECT, ID_DETAILS, ID_TROUBLE, ID_RELATED, ID_AI, ID_FOLLOW_BUTTON, ID_SETTINGS_BUTTON, IDCANCEL};
 static RECT initial_layout[ARRAYSIZE(layout_ids)];
+
+BOOL qua_legacy_app(const char *name)
+{
+    WCHAR wide[80];
+    const WCHAR *first=settings.native_help, *last, *end;
+    int length=MultiByteToWideChar(CP_ACP,0,name,-1,wide,ARRAYSIZE(wide));
+    if (length<=1) return FALSE;
+    while (*first) {
+        while (*first==L' ' || *first==L',') ++first;
+        end=first;
+        while (*end && *end!=L',') ++end;
+        last=end;
+        while (last>first && last[-1]==L' ') --last;
+        if (last-first==length-1 && !_wcsnicmp(first,wide,length-1)) return TRUE;
+        first=end;
+    }
+    return FALSE;
+}
+
+static void cache_load(void)
+{
+    HKEY k;
+    unsigned i;
+    WCHAR name[16];
+    DWORD type, bytes;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,cache_key,0,KEY_QUERY_VALUE,&k)) return;
+    for (i=0;i<CACHE_SLOTS;++i) {
+        CacheEntry *c=cache+i;
+        bytes=sizeof *c;
+        wsprintfW(name,L"%u",i);
+        if (RegQueryValueExW(k,name,NULL,&type,(BYTE *)c,&bytes) || type!=REG_BINARY ||
+            bytes!=sizeof *c || c->revision!=QUA_BUILD || c->mode>3 || !c->filled ||
+            c->text[ARRAYSIZE(c->text)-1] || c->endpoint[ARRAYSIZE(c->endpoint)-1] ||
+            c->model[ARRAYSIZE(c->model)-1] || c->context.app[sizeof c->context.app-1] ||
+            c->context.window_class[sizeof c->context.window_class-1] ||
+            c->context.control_class[sizeof c->context.control_class-1])
+            ZeroMemory(c,sizeof *c);
+        else cache_slot=i+1;
+    }
+    RegCloseKey(k);
+}
+
+static void cache_save(unsigned i)
+{
+    HKEY k;
+    WCHAR name[16];
+    CacheEntry *c=cache+i;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,cache_key,0,NULL,0,KEY_SET_VALUE,NULL,&k,NULL)) return;
+    wsprintfW(name,L"%u",i);
+    RegSetValueExW(k,name,0,REG_BINARY,(BYTE *)c,sizeof *c);
+    RegCloseKey(k);
+}
+
+static INT_PTR CALLBACK question_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
+{
+    WCHAR *result=(WCHAR *)GetWindowLongPtrW(w,DWLP_USER);
+    if (msg==WM_INITDIALOG) {
+        SetWindowLongPtrW(w,DWLP_USER,lp);
+        SendDlgItemMessageW(w,ID_QUESTION,EM_SETLIMITTEXT,240,0);
+        return TRUE;
+    }
+    if (msg==WM_COMMAND && LOWORD(wp)==IDOK && result) {
+        if (GetDlgItemTextW(w,ID_QUESTION,result,241)) EndDialog(w,IDOK);
+        return TRUE;
+    }
+    if (msg==WM_COMMAND && LOWORD(wp)==IDCANCEL) { EndDialog(w,IDCANCEL); return TRUE; }
+    return FALSE;
+}
 
 static void text_from_ascii(HWND window, int id, const char *text)
 {
@@ -99,8 +186,9 @@ static void start_request(void)
         render_offline(L"AI requests are off. Enable them in Settings.");
         return;
     }
-    for (i = 0; i < CACHE_SLOTS; ++i) {
-        if (cache[i].filled && cache[i].mode == view_mode && qua_same_context(&current, &cache[i].context)) {
+    for (i = 0; !followup[0] && i < CACHE_SLOTS; ++i) {
+        if (cache[i].filled && !lstrcmpW(settings.model,cache[i].model) &&
+            !lstrcmpW(settings.endpoint,cache[i].endpoint) && cache[i].mode == view_mode && qua_same_context(&current, &cache[i].context)) {
             SetDlgItemTextW(article, ID_TEXT, cache[i].text);
             SetDlgItemTextW(article, ID_SOURCE, L"Cached AI explanation. Details may be inferred.");
             return;
@@ -119,6 +207,7 @@ static void start_request(void)
     request->settings = settings;
     request->context = current;
     request->mode = view_mode;
+    lstrcpyW(request->question,followup);
     request->started = GetTickCount();
     worker = CreateThread(NULL, 0, qua_generate, request, 0, NULL);
     if (!worker) {
@@ -136,6 +225,7 @@ static void start_request(void)
 static void poll_request(void)
 {
     CacheEntry *entry;
+    unsigned slot;
     if (!worker) return;
     if (WaitForSingleObject(worker, 0) == WAIT_OBJECT_0) {
         CloseHandle(worker);
@@ -145,12 +235,20 @@ static void poll_request(void)
             if (request->status) {
                 render_offline(request->status);
             } else {
-                entry = &cache[cache_slot++ % CACHE_SLOTS];
-                entry->context = current;
-                entry->mode = view_mode;
-                entry->filled = TRUE;
-                lstrcpyW(entry->text, request->text);
-                SetDlgItemTextW(article, ID_TEXT, entry->text);
+                if (!request->question[0] && (request->context.file_identity[1] ||
+                        request->context.file_identity[2] || request->context.role==Q_UNKNOWN)) {
+                    slot=cache_slot++ % CACHE_SLOTS;
+                    entry=cache+slot;
+                    entry->revision=QUA_BUILD;
+                    entry->context=request->context;
+                    entry->mode=request->mode;
+                    entry->filled=TRUE;
+                    lstrcpyW(entry->model,request->settings.model);
+                    lstrcpyW(entry->endpoint,request->settings.endpoint);
+                    lstrcpyW(entry->text,request->text);
+                    cache_save(slot);
+                }
+                SetDlgItemTextW(article, ID_TEXT, request->text);
                 SetDlgItemTextW(article, ID_SOURCE, L"AI explanation. Details may be inferred.");
             }
         }
@@ -190,6 +288,9 @@ static void position_article(const RECT *anchor)
 
 static void show_article(const QuaContext *context, const RECT *anchor, HWND root)
 {
+    stop_access();
+    KillTimer(broker,TIMER_ACCESSIBILITY);
+    followup[0]=0;
     current = *context;
     have_app_doc = root && current.topic == Q_GENERAL && qua_app_description(root,current.help_id,&app_doc);
     view_mode = 0;
@@ -268,6 +369,8 @@ static void start_select(HWND root, BOOL from_caption)
     }
     if (root != GetForegroundWindow() || !qua_target_allowed(root) ||
         (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) return;
+    stop_access();
+    KillTimer(broker,TIMER_ACCESSIBILITY);
     target = root;
     caption_start = from_caption;
     mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, select_mouse, instance, 0);
@@ -324,6 +427,27 @@ static void inspect(HWND root, HWND item, POINT point)
     RECT rect;
     if (!GetWindowRect(item, &rect) || !qua_context(root, item, point, &found)) return;
     last_target = root;
+    stop_access();
+    KillTimer(broker,TIMER_ACCESSIBILITY);
+    if (found.role==Q_LIST || found.role==Q_TREE || found.role==Q_TAB || found.role==Q_TOOLBAR ||
+        found.role==Q_STATUS || found.role==Q_UNKNOWN) {
+        WCHAR exe[MAX_PATH], command[MAX_PATH+100];
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        UINT n=GetModuleFileNameW(NULL,exe,MAX_PATH);
+        ZeroMemory(&si,sizeof si); si.cb=sizeof si;
+        if (n && n<MAX_PATH) {
+            wsprintfW(command,L"\"%s\" --inspect-role %lx %lx %ld %ld",exe,(DWORD)(ULONG_PTR)root,
+                      (DWORD)(ULONG_PTR)item,point.x,point.y);
+            if (CreateProcessW(exe,command,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi)) {
+                CloseHandle(pi.hThread);
+                access_worker=pi.hProcess; access_root=root; access_item=item;
+                access_context=found; access_rect=rect; access_started=GetTickCount();
+                if (SetTimer(broker,TIMER_ACCESSIBILITY,35,NULL)) return;
+                stop_access();
+            }
+        }
+    }
     show_article(&found, &rect, root);
 }
 
@@ -338,16 +462,26 @@ static INT_PTR CALLBACK settings_proc(HWND window, UINT message, WPARAM wparam, 
         SendDlgItemMessageW(window, ID_ENDPOINT, EM_SETLIMITTEXT, ARRAYSIZE(settings.endpoint) - 1, 0);
         SendDlgItemMessageW(window, ID_MODEL, EM_SETLIMITTEXT, ARRAYSIZE(settings.model) - 1, 0);
         SendDlgItemMessageW(window, ID_KEY, EM_SETLIMITTEXT, ARRAYSIZE(key) - 1, 0);
+        SendDlgItemMessageW(window, ID_ORIGINAL_HELP, EM_SETLIMITTEXT, ARRAYSIZE(settings.native_help)-1, 0);
+        SetDlgItemTextW(window, ID_ORIGINAL_HELP, settings.native_help);
         SetDlgItemTextW(window, ID_ENDPOINT, settings.endpoint);
         SetDlgItemTextW(window, ID_MODEL, settings.model);
         CheckDlgButton(window, ID_ENABLE, settings.enabled ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     case WM_COMMAND:
+        if (LOWORD(wparam)==ID_CLEAR_CACHE) {
+            LONG result=RegDeleteKeyW(HKEY_CURRENT_USER,cache_key);
+            ZeroMemory(cache,sizeof cache);
+            SetDlgItemTextW(window,ID_CLEAR_CACHE,result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND ?
+                           L"Explanations cleared" : L"Could not clear disk cache");
+            return TRUE;
+        }
         if (LOWORD(wparam) == IDOK) {
             ZeroMemory(&changed, sizeof changed);
             GetDlgItemTextW(window, ID_ENDPOINT, changed.endpoint, ARRAYSIZE(changed.endpoint));
             GetDlgItemTextW(window, ID_MODEL, changed.model, ARRAYSIZE(changed.model));
             GetDlgItemTextW(window, ID_KEY, key, ARRAYSIZE(key));
+            GetDlgItemTextW(window,ID_ORIGINAL_HELP,changed.native_help,ARRAYSIZE(changed.native_help));
             changed.enabled = IsDlgButtonChecked(window, ID_ENABLE) == BST_CHECKED;
             ok = qua_settings_save(&changed, key, IsDlgButtonChecked(window, ID_CLEAR) == BST_CHECKED);
             SecureZeroMemory(key, sizeof key);
@@ -357,7 +491,7 @@ static INT_PTR CALLBACK settings_proc(HWND window, UINT message, WPARAM wparam, 
                 return TRUE;
             }
             settings = changed;
-            ZeroMemory(cache, sizeof cache);
+            PostMessageW(broker,QUA_CAPTION_REFRESH,0,0);
             SetDlgItemTextW(window, ID_KEY, L"");
             EndDialog(window, IDOK);
             return TRUE;
@@ -437,12 +571,23 @@ static INT_PTR CALLBACK article_proc(HWND window, UINT message, WPARAM wparam, L
             blank.topic = (QuaTopic)SendDlgItemMessageW(window, ID_TOPICS, CB_GETCURSEL, 0, 0);
             show_article(&blank, NULL, NULL);
         } else if (command == ID_DETAILS || command == ID_TROUBLE || command == ID_RELATED) {
+            followup[0]=0;
             view_mode = command == ID_DETAILS ? 1 : command == ID_TROUBLE ? 2 : 3;
             cancel_request(NULL);
             render_offline(NULL);
+        } else if (command==ID_FOLLOW_BUTTON) {
+            if (!settings.enabled) render_offline(L"Enable AI requests in Settings to send a question.");
+            else {
+                WCHAR question[241]={0};
+                if (DialogBoxParamW(instance,MAKEINTRESOURCEW(ID_FOLLOW),window,question_proc,(LPARAM)question)==IDOK) {
+                    cancel_request(NULL);
+                    lstrcpyW(followup,question);
+                    start_request();
+                }
+            }
         } else if (command == ID_AI) {
             if (network_visible || deferred) cancel_request(L"AI request cancelled. Offline help is shown.");
-            else start_request();
+            else { followup[0]=0; start_request(); }
         } else if (command == ID_SETTINGS_BUTTON) {
             cancel_request(NULL);
             if (DialogBoxParamW(instance, MAKEINTRESOURCEW(ID_SETTINGS), window, settings_proc, 0) == IDOK)
@@ -539,6 +684,21 @@ static LRESULT CALLBACK broker_proc(HWND window, UINT message, WPARAM wparam, LP
         show_index();
         return 0;
     case WM_TIMER:
+        if (wparam==TIMER_ACCESSIBILITY && access_worker) {
+            DWORD code=0;
+            BOOL finished=WaitForSingleObject(access_worker,0)==WAIT_OBJECT_0;
+            if (finished || GetTickCount()-access_started>900) {
+                if (finished && GetExitCodeProcess(access_worker,&code) && code<0x1000000 &&
+                    (code&255)>Q_UNKNOWN && (code&255)<=Q_TABITEM) {
+                    access_context.role=(QuaRole)(code&255);
+                    access_context.subitem=code>>8;
+                }
+                stop_access();
+                KillTimer(window,TIMER_ACCESSIBILITY);
+                if (GetForegroundWindow()==access_root && GetAncestor(access_item,GA_ROOT)==access_root &&
+                    qua_target_allowed(access_root)) show_article(&access_context,&access_rect,access_root);
+            }
+        }
         if (wparam == TIMER_SELECTION && target) highlight();
         if (wparam == TIMER_NETWORK) poll_request();
         return 0;
@@ -562,6 +722,7 @@ static LRESULT CALLBACK broker_proc(HWND window, UINT message, WPARAM wparam, LP
         }
         return 0;
     case WM_DESTROY:
+        stop_access();
         qua_caption_close();
         stop_select();
         cancel_request(NULL);
@@ -583,6 +744,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     (void)previous;
     (void)show;
     if (!qua_default_desktop()) return 2;
+    if (!wcsncmp(args,L"--inspect-role ",15)) return qua_accessible_role(args+15);
     running = FindWindowExW(HWND_MESSAGE, NULL, QUA_CLASS, NULL);
     if (running) {
         if (!resident) PostMessageW(running, WM_QUOOL_INDEX, 0, 0);
@@ -592,6 +754,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     help_cursor = LoadCursorW(NULL, IDC_HELP);
     InitCommonControls();
     qua_settings_load(&settings);
+    cache_load();
     select_message = RegisterWindowMessageW(QUA_SELECT_MESSAGE);
     explain_message = RegisterWindowMessageW(QUA_EXPLAIN_MESSAGE);
     ZeroMemory(&wc, sizeof wc);

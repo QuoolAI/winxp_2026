@@ -1,5 +1,9 @@
 # Development progress
 
+## Context and compatibility, 2026-11-30
+
+The normal desktop scenario passed on UP KVM in `caption-up-09` and on two-vCPU KVM and TCG in `caption-mp-12` and `caption-tcg-12`. See [QuoolAI](quoolai.md) for exact builds. Local features now include per-program legacy Help, a bounded persistent cache with a clear control, explicit follow-up questions and a time-limited MSAA role reader. Theme-specific frame stress and application-by-application coverage are tracked separately.
+
 ## Caption and HTTPS engineering checkpoint, 2026-11-29
 
 The two-vCPU KVM guest exercised the existing Display Properties Help button and a new Notepad caption button, including selection cancellation, F1 in the editor, the selected article, password-window exclusion and a clean shutdown. A separate single-vCPU guest displayed a real local-model article over certificate-validated HTTPS. The test CA is confined to a disposable test image. Public-root UP and MP candidates and reproduction details are in [QuoolAI](quoolai.md).

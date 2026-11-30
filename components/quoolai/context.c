@@ -57,7 +57,22 @@ static const QuaArticle articles[] = {
      "Use the installed MerlinAI status and logs to verify a reported update. QuoolAI only explains these controls."},
     {"Disk write caching", "Disk write caching can improve performance by letting the system acknowledge writes before the device has persisted them.",
      "An unexpected power loss or unsafe removal can lose recently cached writes. Consider the device type, power protection and removal practice before changing this policy.",
-     "Check the device's Policies tab and use safe removal where applicable. Verify the actual setting on the device after a driver update."}
+     "Check the device's Policies tab and use safe removal where applicable. Verify the actual setting on the device after a driver update."},
+    {"File name", "This box identifies the file to open or the name to save under.",
+     "You can enter a name or choose an existing file. In Save As, check the destination and extension before confirming.",
+     "If Windows cannot find a file, check the current folder and file type filter."},
+    {"Files of type", "This list selects a file type in the common Open or Save As dialog.",
+     "Open uses the selection to filter the displayed files. In Save As the application determines which formats it supports.",
+     "If an existing file is hidden, select the matching type or All files when the application offers it."},
+    {"Save in Notepad", "Save writes the current text document. For a new document Notepad first asks for a file name.",
+     "Saving an existing document replaces its saved contents. Use Save As to keep a separate version.",
+     "Check the folder, file name and write permissions if Notepad cannot save."},
+    {"Open in Notepad", "Open displays the file picker so you can load a text document into Notepad.",
+     "Choose a text file and its appropriate encoding. Notepad may ask whether to save unsaved changes in the current document.",
+     "Check the file type filter and encoding if a document is missing or its characters look incorrect."},
+    {"Word Wrap", "Word Wrap displays long lines on multiple screen lines in Notepad.",
+     "Wrapping changes how the text fits the window. It preserves the line breaks in the saved file.",
+     "Use the Format menu to turn Word Wrap off when you need to view long lines horizontally."}
 };
 
 const QuaArticle *qua_article(QuaTopic topic)
@@ -71,8 +86,8 @@ const char *qua_role_name(QuaRole role)
     static const char *const names[] = {"Interface element", "Window", "Button",
         "Check box", "Radio button", "Text field", "Drop-down list", "List",
         "Tree view", "Tab strip", "Slider", "Menu", "Toolbar", "Status bar",
-        "Window caption", "Message dialog", "Label"};
-    if (role < Q_UNKNOWN || role > Q_LABEL) role = Q_UNKNOWN;
+        "Window caption", "Message dialog", "Label", "Menu command", "List item", "Tree item", "Tab"};
+    if (role < Q_UNKNOWN || role > Q_TABITEM) role = Q_UNKNOWN;
     return names[role];
 }
 
@@ -85,7 +100,8 @@ QuaTopic qua_display_topic(int control, QuaRole role)
 
 int qua_same_context(const QuaContext *a, const QuaContext *b)
 {
-    return a->topic == b->topic && a->role == b->role && a->control == b->control &&
+    return a->subitem == b->subitem && !memcmp(a->file_identity,b->file_identity,sizeof a->file_identity) &&
+        a->topic == b->topic && a->role == b->role && a->control == b->control &&
         a->help_id == b->help_id && a->version_ms == b->version_ms &&
         a->version_ls == b->version_ls && a->windows_build == b->windows_build &&
         !strcmp(a->app, b->app) && !strcmp(a->window_class, b->window_class) &&

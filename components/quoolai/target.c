@@ -1,5 +1,6 @@
 #include "quoolai.h"
 #include <commctrl.h>
+#include <dlgs.h>
 #include <limits.h>
 #include <psapi.h>
 #include <string.h>
@@ -74,6 +75,7 @@ BOOL qua_target_allowed(HWND window)
         (GetWindowLongW(window, GWL_STYLE) & WS_CHILD) ||
         !image_name(window, app, sizeof app, image, sizeof image))
         return FALSE;
+    if (qua_legacy_app(app)) return FALSE;
     for (i = 0; i < sizeof blocked / sizeof *blocked; ++i)
         if (!strcmp(app, blocked[i])) return FALSE;
     monitor.cbSize = sizeof monitor;
@@ -121,11 +123,46 @@ static BOOL CALLBACK pick_child(HWND child, LPARAM data)
     return TRUE;
 }
 
+/* Ask USER about an already visible native menu. No message is dispatched to
+   open a submenu or execute a command. */
+static BOOL menu_at(HWND root, POINT pt, RECT *bounds, UINT *id, DWORD *help)
+{
+    HWND hit=WindowFromPoint(pt), owner=root;
+    HMENU menu;
+    char cls[24];
+    MENUBARINFO bar;
+    int index;
+    if (!hit || !GetClassNameA(hit,cls,sizeof cls)) return FALSE;
+    if (!strcmp(cls,"#32768")) {
+        GUITHREADINFO g;
+        DWORD tid=GetWindowThreadProcessId(root,NULL);
+        if (GetWindowThreadProcessId(hit,NULL)!=tid) return FALSE;
+        g.cbSize=sizeof g;
+        if (!GetGUIThreadInfo(tid,&g) || !g.hwndMenuOwner || GetAncestor(g.hwndMenuOwner,GA_ROOT)!=root)
+            return FALSE;
+        bar.cbSize=sizeof bar;
+        if (!GetMenuBarInfo(hit,OBJID_CLIENT,0,&bar)) return FALSE;
+        menu=bar.hMenu;
+        owner=NULL;
+    } else {
+        if (hit!=root) return FALSE;
+        menu=GetMenu(root);
+    }
+    if (!menu || (index=MenuItemFromPoint(owner,menu,pt))<0 ||
+        !GetMenuItemRect(owner,menu,(UINT)index,bounds) || !PtInRect(bounds,pt)) return FALSE;
+    *id=GetMenuItemID(menu,index);
+    *help=GetMenuContextHelpId(menu);
+    return TRUE;
+}
+
 HWND qua_pick(HWND root, POINT point, RECT *rect)
 {
     HWND hit;
     Pick pick;
+    UINT command;
+    DWORD help;
     if (!root || GetForegroundWindow() != root) return NULL;
+    if (menu_at(root,point,rect,&command,&help)) return root;
     hit = WindowFromPoint(point);
     if (!hit || GetAncestor(hit, GA_ROOT) != root || !GetWindowRect(root, &pick.rect))
         return NULL;
@@ -248,10 +285,57 @@ static QuaTopic dialog_topic(HWND window, const char *app)
     return Q_GENERAL;
 }
 
+static BOOL local_executable(HWND root, WCHAR path[MAX_PATH])
+{
+    WCHAR image[1024], dev[MAX_PATH], drive[] = L"C:\\";
+    HANDLE proc;
+    DWORD pid, n, drives=GetLogicalDrives();
+    unsigned i,len;
+    if (!GetWindowThreadProcessId(root,&pid)) return FALSE;
+    proc=OpenProcess(PROCESS_QUERY_INFORMATION,FALSE,pid);
+    if (!proc) return FALSE;
+    n=GetProcessImageFileNameW(proc,image,ARRAYSIZE(image)); CloseHandle(proc);
+    if (!n || n>=ARRAYSIZE(image)) return FALSE;
+    for (i=0; i<26; ++i) {
+        drive[0]=(WCHAR)(L'A'+i); drive[2]=L'\\';
+        if (!(drives&(1UL<<i)) || (GetDriveTypeW(drive)!=DRIVE_FIXED && GetDriveTypeW(drive)!=DRIVE_CDROM)) continue;
+        drive[2]=0;
+        if (!QueryDosDeviceW(drive,dev,MAX_PATH)) continue;
+        len=lstrlenW(dev);
+        if (n<=len || _wcsnicmp(dev,image,len) || image[len]!=L'\\' || n-len+3>MAX_PATH) continue;
+        lstrcpyW(path,drive); lstrcatW(path,image+len);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void file_identity(HWND root, unsigned long values[5])
+{
+    WCHAR path[MAX_PATH];
+    BY_HANDLE_FILE_INFORMATION info;
+    HANDLE h;
+    if (!local_executable(root,path)) return;
+    h=CreateFileW(path,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,
+                  OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if (h==INVALID_HANDLE_VALUE) return;
+    if (GetFileInformationByHandle(h,&info)) {
+        values[0]=info.dwVolumeSerialNumber;
+        values[1]=info.nFileIndexHigh;
+        values[2]=info.nFileIndexLow;
+        values[3]=info.ftLastWriteTime.dwHighDateTime;
+        values[4]=info.ftLastWriteTime.dwLowDateTime;
+    }
+    CloseHandle(h);
+}
+
 BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
 {
     OSVERSIONINFOW os;
     DWORD_PTR hit;
+    RECT menu_rect;
+    UINT menu_id;
+    DWORD menu_help;
+    BOOL menu=FALSE;
     char image[1024], *path;
     ZeroMemory(context, sizeof *context);
     if (!item || !qua_target_allowed(root) || GetForegroundWindow() != root ||
@@ -273,13 +357,40 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
         context->control = (unsigned long)GetDlgCtrlID(item);
     }
     context->help_id = GetWindowContextHelpId(item);
+    if (root==item && menu_at(root,point,&menu_rect,&menu_id,&menu_help)) {
+        menu=TRUE;
+        context->role=menu_id==(UINT)-1 ? Q_MENU : Q_MENUITEM;
+        context->control=menu_id;
+        context->help_id=menu_help;
+    }
+    /* A standard common file dialog can be hosted by a legacy application.
+       The shell view, controls and English template must agree. */
+    if (!strcmp(context->window_class,"#32770") && GetDlgItem(root,IDOK) &&
+        GetDlgItem(root,cmb1) && (GetDlgItem(root,cmb13) || GetDlgItem(root,edt1)) &&
+        FindWindowExW(root,NULL,L"SHELLDLL_DefView",NULL)) {
+        WCHAR title[32];
+        if (GetWindowTextW(root,title,ARRAYSIZE(title)) && (!lstrcmpW(title,L"Open") || !lstrcmpW(title,L"Save As"))) {
+            HWND p;
+            for (p=item;p && p!=root;p=GetParent(p)) {
+                int id=GetDlgCtrlID(p);
+                if (id==cmb13 || id==edt1) { context->topic=Q_FILE_NAME; break; }
+                if (id==cmb1) { context->topic=Q_FILE_TYPE; break; }
+            }
+        }
+    }
     ZeroMemory(&os, sizeof os);
     os.dwOSVersionInfoSize = sizeof os;
     if (GetVersionExW(&os)) context->windows_build = os.dwBuildNumber;
+    file_identity(root,context->file_identity);
     path = windows_image(image);
     if (!path) return TRUE;
     read_version(path, context);
-    context->topic = dialog_topic(root, context->app);
+    if (context->topic==Q_GENERAL) context->topic = dialog_topic(root, context->app);
+    if (menu && !strcmp(context->app,"notepad.exe") && !strcmp(context->window_class,"Notepad")) {
+        if (menu_id==2) context->topic=Q_OPEN;
+        if (menu_id==3) context->topic=Q_SAVE;
+        if (menu_id==32) context->topic=Q_WRAP;
+    }
     /* Disk Policies from the stock disk property-page extension. Require the
        two sibling policy radio buttons as well as the host and resource ID. */
     if ((!strcmp(context->app, "mmc.exe") || !strcmp(context->app, "rundll32.exe")) &&
@@ -298,31 +409,15 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
 
 BOOL qua_app_description(HWND root, DWORD help, QuoolAI_Description *doc)
 {
-    WCHAR image[1024], dev[MAX_PATH], path[MAX_PATH], drive[] = L"C:\\", key[192];
-    HANDLE proc;
+    WCHAR key[192], path[MAX_PATH];
+    DWORD bytes=sizeof *doc, type;
     HKEY k;
-    DWORD pid, n, bytes=sizeof *doc, type, drives=GetLogicalDrives();
-    unsigned i,len;
     BOOL ok;
-    if (!help || !GetWindowThreadProcessId(root,&pid)) return FALSE;
-    proc=OpenProcess(PROCESS_QUERY_INFORMATION,FALSE,pid);
-    if (!proc) return FALSE;
-    n=GetProcessImageFileNameW(proc,image,ARRAYSIZE(image)); CloseHandle(proc);
-    if (!n || n>=ARRAYSIZE(image)) return FALSE;
-    for (i=0; i<26; ++i) {
-        drive[0]=(WCHAR)(L'A'+i); drive[2]=L'\\';
-        if (!(drives&(1UL<<i)) || GetDriveTypeW(drive)!=DRIVE_FIXED) continue;
-        drive[2]=0;
-        if (!QueryDosDeviceW(drive,dev,MAX_PATH)) continue;
-        len=lstrlenW(dev);
-        if (n<=len || _wcsnicmp(dev,image,len) || image[len]!=L'\\' || n-len+3>MAX_PATH) continue;
-        lstrcpyW(path,drive); lstrcatW(path,image+len);
-        if (!QuoolAI_TopicKey(path,help,key) || RegOpenKeyExW(HKEY_CURRENT_USER,key,0,KEY_QUERY_VALUE,&k)) return FALSE;
-        ok=!RegQueryValueExW(k,L"Article",NULL,&type,(BYTE *)doc,&bytes) && type==REG_BINARY &&
-            bytes==sizeof *doc && !doc->title[95] && !doc->description[599] && !doc->troubleshooting[399] &&
-            doc->title[0] && doc->description[0];
-        RegCloseKey(k);
-        return ok;
-    }
-    return FALSE;
+    if (!help || !local_executable(root,path) || !QuoolAI_TopicKey(path,help,key) ||
+        RegOpenKeyExW(HKEY_CURRENT_USER,key,0,KEY_QUERY_VALUE,&k)) return FALSE;
+    ok=!RegQueryValueExW(k,L"Article",NULL,&type,(BYTE *)doc,&bytes) && type==REG_BINARY &&
+        bytes==sizeof *doc && !doc->title[95] && !doc->description[599] && !doc->troubleshooting[399] &&
+        doc->title[0] && doc->description[0];
+    RegCloseKey(k);
+    return ok;
 }

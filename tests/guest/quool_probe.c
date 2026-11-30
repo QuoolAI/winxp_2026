@@ -1,6 +1,7 @@
 /* Native XP25 guest observer and optional integration fixture. */
 #include <winsock2.h>
 #include <windows.h>
+#include "../../components/quoolai/developer.h"
 #include <shlobj.h>
 #include <psapi.h>
 #include <limits.h>
@@ -270,7 +271,7 @@ static int off_desktop(void)
     return code == 2 ? 0 : 1;
 }
 
-static BOOL password_fixture;
+static BOOL password_fixture, registered_fixture;
 
 static LRESULT CALLBACK fixture(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
@@ -283,7 +284,11 @@ static LRESULT CALLBACK fixture(HWND window, UINT message, WPARAM wparam, LPARAM
         CreateWindowW(L"Edit", L"", WS_CHILD | WS_VISIBLE | WS_BORDER |
                       (password_fixture ? ES_PASSWORD : 0), 25, 80, 140, 24,
                       window, (HMENU)42, GetModuleHandleW(NULL), NULL);
-        SetWindowContextHelpId(GetDlgItem(window, 41), 7001);
+        if (registered_fixture) {
+            if (!QuoolAI_RegisterDescription(GetDlgItem(window,41),7001,L"Fixture validation",
+                    L"Validate the current fixture without changing any settings.",L"Check the test input."))
+                return -1;
+        } else SetWindowContextHelpId(GetDlgItem(window, 41), 7001);
         return 0;
     case WM_SYSCOMMAND:
         if ((wparam & 0xfff0) == SC_CONTEXTHELP && QuoolAI_RequestHelp(window, NULL)) {
@@ -334,6 +339,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
         mock_config(!lstrcmpW(args,L"--live-config"));
         return 0;
     }
+    registered_fixture = !lstrcmpW(args,L"--registered");
     password_fixture = !lstrcmpW(args, L"--credential");
     ZeroMemory(&wc, sizeof wc);
     wc.hInstance = instance;

@@ -6,6 +6,14 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## Caption runs and accessibility, 2026-11-30
+
+| Evidence under `.work/` | Verified scope |
+| --- | --- |
+| `caption-up-09`, `caption-mp-12`, `caption-tcg-12` | Stock dialog Help, offline documentation, generated and cached fixture response, ordinary caption and repeat-to-cancel, Notepad F1, protected credential fixture, Classic and Aero popup, clean shutdown. These runs use two revisions. |
+| `frames-kvm-12` | Notepad, Paint and Calculator passed individual frame checks under Luna. Cross-theme runs missed two application windows. Cold-start handle growth failed the stress assertion. |
+| `protected-up-12` | Rejected alternate desktop. Pinball started in windowed mode. A display-mode transition was not observed. |
+
 ## QuoolAI caption and TLS evidence, 2026-11-29
 
 | Run under `.work/` | Result |

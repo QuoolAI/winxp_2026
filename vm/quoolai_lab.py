@@ -231,6 +231,13 @@ class QuoolLab:
         self.close_article()
         self.ui.key('alt-f4')
         mark = len(self.serial())
+        self.command(r'D:\quool_probe.exe --registered','QUOOL_FIXTURE_READY')
+        self.ui.key('f1')
+        self.expect(r'QUOOL_ARTICLE title=Fixture validation \| source=Application-provided documentation',mark)
+        self.checks['developer_control_article']=True
+        self.close_article()
+        self.ui.key('alt-f4')
+        mark=len(self.serial())
         self.command(r'D:\quool_probe.exe --credential', 'QUOOL_FIXTURE_READY')
         button = self.coords('QUOOL_FIXTURE_BUTTON', mark)
         mark = len(self.serial())
@@ -260,16 +267,14 @@ class QuoolLab:
 
     def frame_cases(self):
         self.expect('QUOOL_WATCH_READY')
-        for name, change in [('luna',None),('classic','classic'),('aero',f'apply {av.STYLE} Aero NormalSize')]:
-            if change:
-                marker='XP25_AERO_CLASSIC' if name=='classic' else 'XP25_AERO_APPLY'
-                if self.ui.probe(change,marker)!='0x00000000':
-                    raise RuntimeError('theme switch failed: '+name)
-            mark=len(self.serial())
-            self.command(r'D:\quool_probe.exe --frame-cases')
-            end=self.expect(r'QUOOL_FRAME_MATRIX=(PASS|FAIL)',mark,timeout=150)
-            self.checks[name]={'pass':end[1]=='PASS','observations':[
-                line for line in self.serial()[mark:].splitlines() if line.startswith('QUOOL_FRAME_')]}
+        offset=0
+        for name,apply in [('luna','APPLY'),('classic','CLASSIC'),('aero','APPLY')]:
+            theme=self.expect('XP25_AERO_'+apply+'=0x00000000',offset,timeout=100)
+            start=offset+theme.end()
+            match=self.expect(r'QUOOL_FRAME_MATRIX=(PASS|FAIL)',start,timeout=160)
+            offset=start+match.end()
+            self.checks[name]={'pass':match[1]=='PASS','observations':[
+                line for line in self.serial()[start:offset].splitlines() if line.startswith('QUOOL_FRAME_')]}
         if not all(self.checks[name]['pass'] for name in ('luna','classic','aero')):
             raise RuntimeError('frame cases failed; see per-theme observations')
 
@@ -297,13 +302,19 @@ class QuoolLab:
         self.command(r'C:\WINDOWS\QuoolAI.exe', 'QUOOL_ARTICLE title=Windows interface help')
         self.shot('00-help')
         self.close_article()
-        if self.ui.probe('watch-display', 'XP25_AERO_WATCH') != 'started':
-            raise RuntimeError('cannot start display observation')
+        self.expect('XP25_AERO_WATCH=started')
         self.command(r'"C:\Program Files\Windows NT\Pinball\pinball.exe"')
         desktop = pinball.observe(self.ui, lambda row: pinball.windowed(row, 32))
         fullscreen_before = len(pinball.displays(self.serial()))
-        self.ui.key('f4')
-        pinball.observe(self.ui, pinball.fullscreen, fullscreen_before)
+        self.click((desktop['left']+desktop['right'])//2, max(35,desktop['top']+60))
+        for attempt in range(3):
+            self.ui.wait(2)
+            self.ui.key('f4')
+            try:
+                pinball.observe(self.ui,pinball.fullscreen,fullscreen_before,timeout=18)
+                break
+            except (TimeoutError, RuntimeError):
+                if attempt==2: raise
         self.shot('01-pinball-fullscreen')
         mark = len(self.serial())
         self.ui.key('ctrl-alt-f1')
@@ -342,6 +353,12 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         cmd.append(r'start "" D:\quool_probe.exe --watch')
         if not model_port and not protection_only:
             cmd.append(r'start "" D:\quool_probe.exe --mock')
+        if frame_cases:
+            for change in (f'apply {av.LUNA} NormalColor NormalSize','classic',f'apply {av.STYLE} Aero NormalSize'):
+                cmd.extend([r'start "" /wait D:\aero_probe.exe '+change, 'ping -n 3 127.0.0.1 >nul',
+                            r'start "" /wait D:\quool_probe.exe --frame-cases'])
+        if protection_only:
+            cmd.append(r'start "" D:\aero_probe.exe watch-display')
         bootstrap.write_bytes(('\r\n'.join(cmd)+'\r\n').encode('ascii'))
         with av.lab.partition(output/'disk.qcow2',True) as device:
             av.lab.run(['ntfscp','-t',device,bootstrap,'/Documents and Settings/All Users/Start Menu/Programs/Startup/QuoolAILab.cmd'])

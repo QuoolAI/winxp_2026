@@ -10,7 +10,9 @@
 typedef struct {
     HWND root, button;
     DWORD pid, tid;
-    RECT bounds;
+    RECT bounds, root_rect;
+    LONG style, ex;
+    DWORD checked;
     BOOL visited, active, down, hot;
 } Frame;
 
@@ -84,7 +86,7 @@ static BOOL layout(HWND root, RECT *button)
     if (!ClientToScreen(root, &client) || y >= client.y) return FALSE;
     limit = max(bar.rcTitleBar.left + width, bar.rcTitleBar.right - 7 * width);
     for (x = bar.rcTitleBar.right - 2; x >= limit; x -= 3) {
-        if (GetTickCount() - start > 60 || !hit_at(root, x, y, &hit)) return FALSE;
+        if (GetTickCount() - start > 150 || !hit_at(root, x, y, &hit)) return FALSE;
         if (hit == wanted) {
             if (!right) right = x;
         } else if (right) break;
@@ -126,6 +128,7 @@ static LRESULT CALLBACK caption_proc(HWND button, UINT msg, WPARAM wp, LPARAM lp
     TRACKMOUSEEVENT tracking;
     PAINTSTRUCT ps;
     RECT r, actual;
+    int frame_hit;
     HTHEME theme;
     POINT pt;
     if (msg == WM_NCCREATE) {
@@ -158,13 +161,15 @@ static LRESULT CALLBACK caption_proc(HWND button, UINT msg, WPARAM wp, LPARAM lp
         ReleaseCapture();
         pt.x = (short)LOWORD(lp); pt.y = (short)HIWORD(lp);
         ClientToScreen(button, &pt);
-        if (WindowFromPoint(pt) == button && layout(f->root, &actual) &&
-            EqualRect(&actual, &f->bounds) && exposed(f->root, &actual) && qua_target_allowed(f->root)) {
+        if (WindowFromPoint(pt) == button && GetWindowRect(f->root,&actual) &&
+            EqualRect(&actual,&f->root_rect) && PtInRect(&f->bounds,pt) &&
+            hit_at(f->root,pt.x,pt.y,&frame_hit) && (frame_hit==HTHELP || frame_hit==HTCAPTION) &&
+            exposed(f->root,&f->bounds) && qua_target_allowed(f->root)) {
             if (GetForegroundWindow() != f->root) SetForegroundWindow(f->root);
             PostMessageW(broker, start_message, (WPARAM)f->root, 0);
         }
         return 0;
-    case WM_THEMECHANGED: queue_refresh(); InvalidateRect(button, NULL, FALSE); return 0;
+    case WM_THEMECHANGED: f->checked=0; queue_refresh(); InvalidateRect(button, NULL, FALSE); return 0;
     case WM_PAINT:
         BeginPaint(button, &ps);
         GetClientRect(button, &r);
@@ -202,16 +207,33 @@ static BOOL CALLBACK sync_frame(HWND root, LPARAM unused)
     DWORD pid, tid;
     Frame *f = NULL;
     HWND previous;
-    RECT bounds;
+    RECT bounds, root_rect;
+    LONG style, ex;
+    DWORD now=GetTickCount();
     BOOL active, changed;
     (void)unused;
     tid = GetWindowThreadProcessId(root, &pid);
-    if (!tid || pid == GetCurrentProcessId() || !layout(root, &bounds) || !exposed(root, &bounds) || !qua_target_allowed(root)) return TRUE;
+    if (!tid || pid==GetCurrentProcessId() || !IsWindowVisible(root) || IsIconic(root) ||
+        !IsWindowEnabled(root) || !GetWindowRect(root,&root_rect)) return TRUE;
+    style=GetWindowLongW(root,GWL_STYLE);
+    ex=GetWindowLongW(root,GWL_EXSTYLE);
+    if ((style&(WS_CAPTION|WS_SYSMENU))!=(WS_CAPTION|WS_SYSMENU) ||
+        (ex&(WS_EX_TOOLWINDOW|WS_EX_LAYOUTRTL|WS_EX_TOPMOST))) return TRUE;
     for (i = 0; i < MAX_FRAMES; i++) {
         if (frames[i].root == root && frames[i].pid == pid && frames[i].tid == tid) { f = &frames[i]; break; }
         if (!frames[i].button && !f) f = &frames[i];
     }
     if (!f) return TRUE;
+    if (f->button && f->checked && now-f->checked<8000 && style==f->style && ex==f->ex &&
+        EqualRect(&root_rect,&f->root_rect)) bounds=f->bounds;
+    else {
+        if (!layout(root,&bounds)) return TRUE;
+        f->checked=now;
+    }
+    if (!exposed(root,&bounds) || !qua_target_allowed(root)) return TRUE;
+    f->root_rect=root_rect;
+    f->style=style;
+    f->ex=ex;
     if (!f->button) {
         f->root = root; f->pid = pid; f->tid = tid;
         f->button = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CAP_CLASS,

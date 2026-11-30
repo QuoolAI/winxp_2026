@@ -20,10 +20,11 @@ BEGIN
     PUSHBUTTON "Related settings", ID_RELATED, 208, 136, 63, 14
     PUSHBUTTON "Ask AI", ID_AI, 8, 155, 81, 14
     PUSHBUTTON "Settings", ID_SETTINGS_BUTTON, 93, 155, 49, 14
+    PUSHBUTTON "Follow up...", ID_FOLLOW_BUTTON, 146, 155, 58, 14
     DEFPUSHBUTTON "Close", IDCANCEL, 235, 155, 51, 14
 END
 
-ID_SETTINGS DIALOGEX 0, 0, 312, 154
+ID_SETTINGS DIALOGEX 0, 0, 312, 194
 STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "QuoolAI Settings"
 FONT 8, "MS Shell Dlg"
@@ -37,6 +38,20 @@ BEGIN
     EDITTEXT ID_KEY, 157, 69, 146, 14, ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP
     AUTOCHECKBOX "Remove stored key for this URL", ID_CLEAR, 157, 88, 147, 12
     LTEXT "Leave the key field empty to keep the stored key. For Ollama, enter its /v1/chat/completions URL and model name.", -1, 8, 108, 295, 22
-    DEFPUSHBUTTON "OK", IDOK, 197, 134, 50, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 253, 134, 50, 14
+    LTEXT "Use original Help in these programs (comma-separated .exe names)", -1, 8, 133, 298, 12
+    EDITTEXT ID_ORIGINAL_HELP, 8, 147, 295, 14, ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON "Clear saved explanations", ID_CLEAR_CACHE, 8, 173, 116, 14
+    DEFPUSHBUTTON "OK", IDOK, 197, 173, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 253, 173, 50, 14
+END
+
+ID_FOLLOW DIALOGEX 0, 0, 272, 91
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Ask about this control"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Only this question and built-in help context go to your configured AI provider.", -1, 8, 7, 256, 19
+    EDITTEXT ID_QUESTION, 8, 29, 256, 33, ES_MULTILINE | ES_AUTOVSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "Send", IDOK, 156, 69, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 214, 69, 50, 14
 END
