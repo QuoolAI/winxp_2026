@@ -12,6 +12,7 @@
 #include "sensors.h"
 #include "audit.h"
 #include "history.h"
+#include "program_trust.h"
 
 #define MAX_PROCESSES 2048
 #define WIN_SAMPLE_MS 2000
@@ -27,11 +28,11 @@ static const char *const signal_names[] = {
     "audit_log_gap", "audit_log_cleared", "audit_policy_changed", "audit_service_install_attempt",
     "audit_privileged_operation", "audit_user_right_assigned",
     "tcp_established", "driver_appeared", "module_appeared", "working_set_growth",
-    "process_write_thread_rights", "denied_privileged_operation"
+    "process_write_thread_rights", "denied_privileged_operation", "trusted_process_start"
 };
 enum {
     PROCESS_START, PROCESS_EXIT, RUN_CHANGED, FILE_CHANGED, AUDIT_GAP, AUDIT_CLEARED,
-    AUDIT_POLICY, AUDIT_SERVICE, AUDIT_PRIVILEGE, AUDIT_RIGHT, TCP_ESTAB, DRIVER_APPEARED, MODULE_APPEARED, LARGE_GROWTH, PROCESS_WRITE_THREAD_RIGHTS, PRIVILEGE_DENIED
+    AUDIT_POLICY, AUDIT_SERVICE, AUDIT_PRIVILEGE, AUDIT_RIGHT, TCP_ESTAB, DRIVER_APPEARED, MODULE_APPEARED, LARGE_GROWTH, PROCESS_WRITE_THREAD_RIGHTS, PRIVILEGE_DENIED, TRUSTED_PROCESS_START
 };
 
 
@@ -130,18 +131,21 @@ static BOOL process_snapshot(DWORD pids[MAX_PROCESSES], unsigned *count)
 static void observe_processes(Monitor *monitor, Observation *sample)
 {
     DWORD pids[MAX_PROCESSES];
-    unsigned n, old = 0, fresh = 0;
+    unsigned n, old = 0, fresh = 0, inspected = 0;
     if (!process_snapshot(pids, &n)) {
         sample->process = UNAVAILABLE;
         monitor->process_ready = FALSE;
         return;
     }
     if (monitor->process_ready) {
+        /* A burst can exceed the metadata-query budget. Trust counts are lower bounds. */
         while (old < monitor->process_count && fresh < n) {
             if (pids[fresh] == monitor->processes[old]) {
                 ++fresh;
                 ++old;
             } else if (pids[fresh] < monitor->processes[old]) {
+                if (doctor_trust_active() && inspected++ < 16 && doctor_trust_process(pids[fresh]))
+                    ++sample->counts[TRUSTED_PROCESS_START];
                 ++fresh;
                 ++sample->counts[PROCESS_START];
             } else {
@@ -150,6 +154,9 @@ static void observe_processes(Monitor *monitor, Observation *sample)
             }
         }
         sample->counts[PROCESS_START] += n - fresh;
+        while (doctor_trust_active() && fresh < n && inspected++ < 16) {
+            if (doctor_trust_process(pids[fresh++])) ++sample->counts[TRUSTED_PROCESS_START];
+        }
         sample->counts[PROCESS_EXIT] += monitor->process_count - old;
     } else {
         sample->process = PARTIAL;
@@ -346,8 +353,10 @@ static int make_json(const Observation *sample, DWORD seconds, char output[MAX_S
         seconds, state(sample->process), state(sample->run_key),
         state(sample->protected_files), state(sample->security_log), state(sample->extra.tcp),
         state(sample->extra.drivers),state(sample->extra.modules),state(sample->extra.memory));
-    for (i = 0; i < ARRAYSIZE(signal_names); ++i)
+    for (i = 0; i < ARRAYSIZE(signal_names); ++i) {
+        if (i == TRUSTED_PROCESS_START && !sample->counts[i]) continue;
         n += sprintf(output + n, "%s\"%s\":%lu", i ? "," : "", signal_names[i], sample->counts[i]);
+    }
     return n + sprintf(output + n, "}}\r\n");
 }
 
@@ -592,6 +601,9 @@ static LRESULT CALLBACK dashboard(HWND window, UINT message, WPARAM wp, LPARAM l
                       197,265,185,26,window,(HMENU)411,GetModuleHandleW(NULL),NULL);
         CreateWindowW(L"BUTTON",L"Incident history...",WS_CHILD|WS_VISIBLE|WS_TABSTOP,386,265,135,26,
                       window,(HMENU)412,GetModuleHandleW(NULL),NULL);
+        CreateWindowW(L"BUTTON", L"Trusted programs...", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                      12, 298, 175, 26, window, (HMENU)413, GetModuleHandleW(NULL), NULL);
+        doctor_trust_load();
         doctor_history_summary(history_summary);
         sample_tick = GetTickCount();
         update_status();
@@ -600,6 +612,7 @@ static LRESULT CALLBACK dashboard(HWND window, UINT message, WPARAM wp, LPARAM l
         if (wp == 1) update_status();
         return 0;
     case WM_COMMAND:
+        if (LOWORD(wp)==413) { doctor_trust_manage(window); return 0; }
         if (LOWORD(wp)==412) { doctor_history_open(window); return 0; }
         if (LOWORD(wp)==410 || LOWORD(wp)==411) {
             if (doctor_policy_dialog(window,LOWORD(wp)==411)) {
@@ -671,6 +684,8 @@ static int self_test(void)
     release_monitor(&current);
     RegCloseKey(fixture);
     if (RegDeleteKeyW(HKEY_CURRENT_USER, test_key) != ERROR_SUCCESS) verdict = 1;
+    if (!doctor_trust_test()) verdict = 1;
+    else serial("DOCTORAI_PROGRAM_TRUST=PASS\r\n");
     if (!doctor_review_test() || !doctor_policy_test() || !doctor_audit_test()) verdict = 1;
     else serial("DOCTORAI_POLICY_ROUNDTRIP=PASS\r\n");
     serial(verdict ? "DOCTORAI_SELFTEST=FAIL\r\n" : "DOCTORAI_SELFTEST=PASS\r\n");
@@ -754,7 +769,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     if (!RegisterClassW(&wc)) return 1;
     window = CreateWindowW(wc.lpszClassName, L"DoctorAI Protection Status", WS_OVERLAPPED |
                            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT,
-                           CW_USEDEFAULT, 550, 344, NULL, NULL, module, NULL);
+                           CW_USEDEFAULT, 550, 379, NULL, NULL, module, NULL);
     if (!window) return 1;
     if (!serial_feed) ShowWindow(window, show);
     while ((result = GetMessageW(&event, NULL, 0, 0)) > 0) {

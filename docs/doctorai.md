@@ -233,3 +233,26 @@ python3 vm/doctorai_lab.py --image .work/doctorai/combined-mp-13/disk.qcow2 --cp
 ```
 
 Offline repair preserves changed component bytes in a private, non-executable evidence file before restoring the selected component. Each input read has a 16 MiB limit. The repair manifest records the original, known-good and restored hashes. The recovery fixture verified the prior bytes in both the evidence directory and the damaged disk, including a standalone reference in `standalone-recovery-14` and a layered reference in `bounded-recovery-15`.
+
+## Incident-linked offline repair, 2026-11-30
+
+An operator can attach a verified offline recovery report to the originating protected-file incident. The analyst stores the affected component names and the input, repaired and read-back SHA-256 digests. The local command removes host paths and file contents before submission. The analyst checks ownership, supporting incident evidence and component names. Replaying the same report is idempotent. The receipt records the operator's offline verification. A live sensor or independent attestation would be needed to establish ongoing system health.
+
+```sh
+python3 components/doctorai/server/doctorctl.py --server "$DOCTORAI_SERVER" record-recovery repair/recovery.json
+python3 components/doctorai/server/doctorctl.py --server "$DOCTORAI_SERVER" recoveries "$INCIDENT"
+```
+
+Private run `.work/doctorai/recovery-pair-29` booted XP from the standalone combined installation and booted the dedicated KVM analyst with its local model. The native agent received a model assessment. The XP guest and analyst both powered down normally. A separate, unbooted child replaced USER32.dll with inert fixture bytes. The offline repair preserved those bytes for evidence and restored the known-good USER32 digest `4cccacd3aeefccdf691548cb83977cf1c5ec4e1a866b5617ca5871884ebcd9b4`. The same value appeared in the owner-scoped receipt after independent readback. The original damaged child remained available for rollback.
+
+Standalone disk `.work/doctorai/standalone-up-29/disk.qcow2` has SHA-256 `accd6d76d88390cf321df490c48d0c9e7f7f3da72a7d7e7a71d0292a6006cf84`. Its adjacent manifest records the complete build commands. `qemu-img compare` verified all sectors against the staged image. The output passed `qemu-img check` and has no backing image. On a reflink-capable filesystem, `build/doctorai_package.py --reflink` assembles frozen layers on private copies. The default compressed conversion is also available.
+
+The earlier `paired-26` attempt received one baseline receipt with no positive observations and timed out waiting for a live model result. The later two-VM pass is recorded independently. The latest seven-case accuracy run remains `paired-14`, in which the small local model missed the startup-policy positive.
+
+## Per-user program preferences
+
+Open **DoctorAI Protection Status**, then **Trusted programs**. Add selects a local executable through the Windows file dialog. Remove revokes the selected entry even if the file has since disappeared. A preference records the path, volume, file index, size and last-write time under the current user's DoctorAI registry key. A file change invalidates the match. Up to 32 entries may be enrolled.
+
+When a process first appears, the monitor checks its account and compares the local executable identity with the user's selection. For each snapshot it inspects at most 16 new processes for trust. The analyst receives only the number of matching launches alongside the total process-start count. Unavailable process metadata and launches above the budget do not add to the preference count. A trusted launch is advisory context. The server excludes it from the evidence used to decide an enrolled startup violation. Aggregate process counts cannot establish which program wrote a file or registry value.
+
+In `.work/doctorai/trust-up-32`, the NT 5.1 guest exercised enrollment, same-account executable recognition, rejection of a changed identity, revocation and six benign workloads. The agent and Security Center opened, and the guest shut down normally. Across 64 native captures the guest recorded 5.54 ms at the 95th percentile, 36 handles before and after, and a warmed working set of 2,834,432 bytes at both measurements. The installed DoctorAI.exe hash is `915a81a35135623a5572d9d3d95b67645ed54cd8ae8acc0b4440e959b3152715`. Separate cross-builds reproduced the installed executable and both Control Panel applets byte for byte.

@@ -20,6 +20,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 MAX_BODY = 8192
 MAX_REPLY = 32768
 SIGNALS = {
+    'trusted_process_start': 'Some new processes under this Windows account matched local program identities the user explicitly trusts. This is contextual feedback only. The count does not attribute other activity to these processes or establish their safety.',
     'process_write_thread_rights': 'Security auditing recorded a request for a process handle with both write-memory and create-thread rights. The rights do not establish use, injection or harmful intent.',
     'denied_privileged_operation': 'Security auditing recorded a failed privileged service or object operation. The denial is not evidence of successful elevation.',
     'tcp_established': 'A newly observed established IPv4 TCP socket. Endpoint identities are withheld.',
@@ -45,6 +46,7 @@ POLICY_SIGNALS = {
 SENSORS = ('process', 'run_key', 'protected_files', 'security_log')
 VERDICTS = ('benign', 'suspicious', 'malicious', 'insufficient')
 REVIEW = ('expected_activity', 'unexpected_activity', 'uncertain')
+RECOVERABLE = {'ntdll.dll', 'user32.dll', 'win32k.sys', 'winlogon.exe', 'DoctorAI.exe'}
 PROMPT = (
     'You are a defensive analyst reviewing aggregate Windows XP observations. '
     'Events in the same sample may be unrelated. They lack actor and authorization attribution. '
@@ -78,6 +80,8 @@ def validate(sample):
     if (not isinstance(signals, dict) or set(signals) - SIGNALS.keys()
             or any(type(n) is not int or not 0 <= n <= 100000 for n in signals.values())):
         raise ValueError('invalid signal metadata')
+    if signals.get('trusted_process_start', 0) > signals.get('process_start', 0):
+        raise ValueError('trusted launches exceed observed launches')
     return sample
 
 
@@ -179,6 +183,23 @@ def unavailable(reason):
             'next_step': 'observe', 'model_status': 'unavailable', 'automatic_action': None}
 
 
+def validate_recovery(receipt):
+    def digest(value):
+        return isinstance(value,str) and re.fullmatch(r'[a-f0-9]{64}',value)
+    if not isinstance(receipt,dict) or set(receipt)!={'input_sha256','repaired_sha256','components'}:
+        raise ValueError('unexpected recovery fields')
+    if not all(digest(receipt[key]) for key in ('input_sha256','repaired_sha256')):
+        raise ValueError('invalid disk digest')
+    components=receipt['components']
+    if not isinstance(components,dict) or not components or set(components)-RECOVERABLE:
+        raise ValueError('unexpected protected component')
+    for values in components.values():
+        if (not isinstance(values,dict) or set(values)!={'previous','known_good','readback'} or
+                not all(digest(v) for v in values.values()) or values['known_good']!=values['readback']):
+            raise ValueError('unverified component readback')
+    return receipt
+
+
 class Store:
     def __init__(self, database):
         self.database = database
@@ -198,6 +219,9 @@ class Store:
             db.execute("""CREATE TABLE IF NOT EXISTS outcome(
                 owner TEXT NOT NULL, incident INTEGER NOT NULL, result TEXT NOT NULL,
                 created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(owner,incident))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS recovery(
+                owner TEXT NOT NULL, incident INTEGER NOT NULL, disk TEXT NOT NULL, report TEXT NOT NULL,
+                created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(owner,incident,disk))""")
 
     def create(self, owner, observation, assessment):
         with closing(sqlite3.connect(self.database)) as db, db:
@@ -234,9 +258,11 @@ class Store:
     def list(self, owner):
         with closing(sqlite3.connect(self.database)) as db:
             return [{'id': row[0], 'created_utc': row[1], 'observation': json.loads(row[2]),
-                     'assessment': json.loads(row[3]), 'feedback': row[4], 'outcome': row[5]}
+                     'assessment': json.loads(row[3]), 'feedback': row[4], 'outcome': row[5],
+                     'offline_recoveries':row[6]}
                     for row in db.execute(
-                        'SELECT i.id,i.created,i.observed,i.assessment,i.feedback,o.result FROM incident i '
+                        'SELECT i.id,i.created,i.observed,i.assessment,i.feedback,o.result,'
+                        '(SELECT count(*) FROM recovery r WHERE r.owner=i.owner AND r.incident=i.id) FROM incident i '
                         'LEFT JOIN outcome o ON o.incident=i.id AND o.owner=i.owner '
                         'WHERE i.owner=? ORDER BY i.id DESC LIMIT 100', (owner,))]
 
@@ -259,6 +285,27 @@ class Store:
             return dict(db.execute(
                 'SELECT feedback, count(*) FROM (SELECT feedback FROM incident WHERE owner=? '
                 'AND feedback IS NOT NULL ORDER BY id DESC LIMIT 100) GROUP BY feedback', (owner,)))
+
+    def record_recovery(self, owner, incident, receipt):
+        validate_recovery(receipt)
+        disk=receipt['repaired_sha256']
+        report=json.dumps(receipt,sort_keys=True)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            row=db.execute('SELECT observed FROM incident WHERE owner=? AND id=?',(owner,incident)).fetchone()
+            if not row or not json.loads(row[0])['signals'].get('protected_metadata_change'):
+                return False
+            db.execute('INSERT OR IGNORE INTO recovery(owner,incident,disk,report) VALUES(?,?,?,?)',
+                       (owner,incident,disk,report))
+            return db.execute('SELECT report FROM recovery WHERE owner=? AND incident=? AND disk=?',
+                              (owner,incident,disk)).fetchone()[0]==report
+
+    def recoveries(self,owner,incident):
+        with closing(sqlite3.connect(self.database)) as db:
+            if not db.execute('SELECT 1 FROM incident WHERE owner=? AND id=?',(owner,incident)).fetchone():
+                return None
+            return [{'recorded_utc':stamp,'operator_report':json.loads(report)} for stamp,report in db.execute(
+                'SELECT created,report FROM recovery WHERE owner=? AND incident=? ORDER BY rowid DESC LIMIT 100',
+                (owner,incident))]
 
     def exceptions(self, owner):
         with closing(sqlite3.connect(self.database)) as db:
@@ -352,12 +399,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         owner = self.owner()
+        recovery=re.fullmatch(r'/v1/incidents/([1-9][0-9]{0,17})/recoveries',self.path)
         if not owner:
             self.emit(401, {'error': 'authorization required'})
         elif self.path == '/v1/exceptions':
             self.emit(200, {'exceptions': self.server.store.exceptions(owner)})
         elif self.path == '/v1/incidents':
             self.emit(200, {'incidents': self.server.store.list(owner)})
+        elif recovery:
+            rows=self.server.store.recoveries(owner,int(recovery[1]))
+            if rows is None:
+                self.emit(404,{'error':'unknown incident'})
+            else:
+                self.emit(200,{'recoveries':rows})
         else:
             self.emit(404, {'error': 'unknown route'})
 
@@ -366,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         if not owner:
             self.emit(401, {'error': 'authorization required'})
             return
-        feedback = re.fullmatch(r'/v1/incidents/([1-9][0-9]{0,17})/(feedback|exception|outcome)', self.path)
+        feedback = re.fullmatch(r'/v1/incidents/([1-9][0-9]{0,17})/(feedback|exception|outcome|recoveries)', self.path)
         if not feedback and self.path != '/v1/investigations':
             self.emit(404, {'error': 'unknown route'})
             return
@@ -380,7 +434,10 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw) != length:
                 raise ValueError('truncated body')
             data = json.loads(raw)
-            if feedback and feedback[2] == 'exception':
+            if feedback and feedback[2]=='recoveries':
+                ok=self.server.store.record_recovery(owner,int(feedback[1]),data)
+                self.emit(200 if ok else 404,{'saved':ok})
+            elif feedback and feedback[2] == 'exception':
                 if not isinstance(data,dict) or set(data) != {'trusted'} or type(data['trusted']) is not bool:
                     raise ValueError('invalid exception')
                 ok = self.server.store.set_exception(owner,int(feedback[1]),data['trusted'])

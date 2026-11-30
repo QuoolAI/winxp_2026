@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import subprocess
 import sys
 
@@ -132,7 +131,7 @@ def generate(base, expected, output, test, observation, model_media=None, cert=N
         raise ValueError('the smoke test requires a positive observation')
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     staged_base = output/'base.qcow2'
-    shutil.copyfile(base, staged_base)
+    subprocess.run(['cp','--reflink=auto','--sparse=always',base,staged_base],check=True)
     if sha(staged_base) != expected:
         raise ValueError('server image copy mismatch')
     staged_base.chmod(0o400)

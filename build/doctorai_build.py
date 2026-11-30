@@ -61,11 +61,11 @@ def build(toolchain, inventory, out):
     definitions = {
         'doctor_corpus.exe': ['-mwindows','-Wl,--entry,_XP25MingwEntry@0',ROOT/'build/ai_mingw_entry.c',
             ROOT/'tests/guest/doctor_corpus.c',SOURCE/'review.c',SOURCE/'startup_policy.c',SOURCE/'sensors.c',
-            SOURCE/'audit.c',SOURCE/'history.c'],
+            SOURCE/'audit.c',SOURCE/'history.c',SOURCE/'program_trust.c'],
         'doctor_policy_probe.exe': ['-mwindows','-Wl,--entry,_XP25MingwEntry@0',
             ROOT/'build/ai_mingw_entry.c',ROOT/'tests/guest/doctor_policy_probe.c'],
         'DoctorAI.exe': ['-mwindows', '-Wl,--entry,_XP25MingwEntry@0',
-                         ROOT/'build/ai_mingw_entry.c', SOURCE/'agent.c', SOURCE/'review.c', SOURCE/'startup_policy.c', SOURCE/'sensors.c', SOURCE/'audit.c', SOURCE/'history.c'],
+                         ROOT/'build/ai_mingw_entry.c', SOURCE/'agent.c', SOURCE/'review.c', SOURCE/'startup_policy.c', SOURCE/'sensors.c', SOURCE/'audit.c', SOURCE/'history.c', SOURCE/'program_trust.c'],
         # Keep the installed CPL preferred addresses across output directories.
         # MinGW's default DLL address depends on the absolute output filename.
         'MerlinAI.cpl': ['-shared','-DXP25_DOCTOR_CENTER','-Wl,--image-base,0x6c840000,--entry,_DllMain@12',exports,
@@ -76,7 +76,7 @@ def build(toolchain, inventory, out):
         for name, args in definitions.items():
             binary = out/name
             run(cc, *options, *args, center_resources if name=='MerlinAI.cpl' else resource, '-o', binary, '-luser32', '-lgdi32',
-                '-ladvapi32', '-lpsapi', '-liphlpapi', '-lshell32', '-lkernel32', '-lmsvcrt', '-lgcc')
+                '-ladvapi32', '-lcomdlg32', '-lpsapi', '-liphlpapi', '-lshell32', '-lkernel32', '-lmsvcrt', '-lgcc')
             targets[name] = {'sha256': ai_build.digest(binary), 'imports': ai_build.verify(objdump, binary, {})}
     finally:
         (out/'build.json').write_text(json.dumps({'commands': commands, 'targets': targets,

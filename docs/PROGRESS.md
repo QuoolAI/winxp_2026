@@ -1,5 +1,13 @@
 # Development progress
 
+## Program trust preferences, 2026-11-30
+
+The native DoctorAI dashboard now lets a Windows user enroll and revoke individual programs. A changed local executable identity loses its match. A single-vCPU XP guest exercised this behavior, collected six workloads and shut down normally. [Preferences and measurements](doctorai.md)
+
+## Dedicated analyst recovery receipts, 2026-11-30
+
+The combined standalone image booted and networked with the dedicated analyst. A private offline child exercised USER32 recovery and posted an owner-scoped readback receipt over TLS. Seven server regression tests passed, including cross-owner denial and idempotent recovery reports. [Engineering image and recovery receipts](doctorai.md)
+
 ## Native history, live model evaluation and recovery, 2026-11-30
 
 The standalone combined image passed sector comparison, QCOW2 validation and paired-model boot. An independent build reproduced all five native PE files. Local incident analysis now keeps machine-wide counters out of the evidence used for an enrolled-entry containment decision. A live rerun recorded another missed positive case. The offline recovery tool preserves changed bytes in a separate evidence file. Native capture timings are available on all three guest configurations.

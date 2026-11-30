@@ -1,5 +1,13 @@
 # Compatibility matrix
 
+## Program trust preferences, 2026-11-30
+
+The `trust-up-32` KVM guest validated the native trust store through enrollment, same-account process matching, invalidation and revocation. Live Windows file-picker coverage is tracked separately. The remote service rejects trust counts above the observed process-start count. [Native and analyst scope](doctorai.md)
+
+## Dedicated analyst recovery receipts, 2026-11-30
+
+The UP guest and separate analyst in `recovery-pair-29` recorded a live model receipt and normal shutdown. Offline USER32 recovery preserved the altered bytes, restored the reference hash in a new child and correlated the result to the incident. A previous paired attempt timed out after a single baseline receipt. [Commands, hashes and coverage](doctorai.md)
+
 The source-kernel desktop milestone passes in the recorded KVM clone, including
 authentication, Explorer/Luna, file/application checks and normal shutdown.
 `Not tested` means no installation, execution or

@@ -65,6 +65,11 @@ class DoctorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(dict(sample(), command='arbitrary input'))
         self.assertEqual(validate(sample())['signals'], {'process_start': 1})
+        trusted = sample({'process_start': 2, 'trusted_process_start': 1})
+        self.assertEqual(validate(trusted), trusted)
+        with self.assertRaises(ValueError):
+            validate(sample({'trusted_process_start': 1}))
+
 
     def test_bounded_serial_frames(self):
         encoded = json.dumps(sample()).encode()
@@ -103,7 +108,7 @@ class DoctorTests(unittest.TestCase):
 
     def test_policy_and_owner_isolation(self):
         case='a'*32
-        obs=dict(sample(),schema=2,policy_id=case)
+        obs=dict(sample({'process_start':1,'trusted_process_start':1}),schema=2,policy_id=case)
         self.assertEqual(validate(obs),obs)
         nonce=b'9'*32
         framed=b'D1 '+nonce+b' '+json.dumps(obs).encode()+b'\r\n'
@@ -216,6 +221,27 @@ class DoctorTests(unittest.TestCase):
                     self.assertEqual(request('POST', route, tokens[0], {'decision': 'expected_activity'})[0], 200)
                     incident = request('GET', '/v1/incidents', tokens[0])[1]['incidents'][0]
                     self.assertEqual(incident['feedback'], 'expected_activity')
+                    status, changed=request('POST','/v1/investigations',tokens[0],sample({'protected_metadata_change':1}))
+                    self.assertEqual(status,201)
+                    route=f"/v1/incidents/{changed['id']}/recoveries"
+                    self.assertEqual(request('GET',route,tokens[1])[0],404)
+                    receipt={'input_sha256':'a'*64,'repaired_sha256':'b'*64,'components':{
+                        'user32.dll':{'previous':'c'*64,'known_good':'d'*64,'readback':'d'*64}}}
+                    self.assertEqual(request('POST',route,tokens[1],receipt)[0],404)
+                    self.assertEqual(request('POST',route,tokens[0],dict(receipt,path='private'))[0],400)
+                    self.assertEqual(request('POST',f"/v1/incidents/{opened['id']}/recoveries",tokens[0],receipt)[0],404)
+                    report=Path(folder)/'recovery.json'
+                    report.write_text(json.dumps({'status':'verified','incident':changed['id'],
+                        'input_sha256':receipt['input_sha256'],'disk_sha256':receipt['repaired_sha256'],
+                        'components':receipt['components'],'reference':'private-path-not-for-transmission'}))
+                    command=[sys.executable,str(SERVER/'doctorctl.py'),'--server',f'http://127.0.0.1:{port}',
+                             'record-recovery',str(report)]
+                    for _ in range(2):
+                        out=subprocess.check_output(command,env=dict(env,DOCTORAI_CLIENT_TOKEN=tokens[0]))
+                        self.assertTrue(json.loads(out)['saved'])
+                    rows=request('GET',route,tokens[0])[1]['recoveries']
+                    self.assertEqual([row['operator_report'] for row in rows],[receipt])
+                    self.assertEqual(request('GET','/v1/incidents',tokens[0])[1]['incidents'][0]['offline_recoveries'],1)
                     self.assertEqual(request('POST', '/v1/investigations', tokens[0], {'sample': 'bad'})[0], 400)
                 finally:
                     child.terminate()

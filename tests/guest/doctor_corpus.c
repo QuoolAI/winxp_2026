@@ -5,6 +5,8 @@
 #undef wWinMain
 #include <winsvc.h>
 #include <psapi.h>
+#include <commdlg.h>
+#include <dlgs.h>
 
 static const WCHAR *const cases[]={L"key_utility",L"game_mod_editor",L"unsigned_program",
                                   L"admin_inventory",L"debug_output",L"temporary_registry_change"};
@@ -152,6 +154,87 @@ done:
     return ok;
 }
 
+static HWND await_dialog(HWND owner, const WCHAR *title, int control)
+{
+    DWORD started = GetTickCount();
+    do {
+        HWND dialog = FindWindowW(L"#32770", title);
+        if (dialog && GetWindow(dialog, GW_OWNER) == owner && GetDlgItem(dialog, control) &&
+            IsWindowVisible(dialog)) return dialog;
+        Sleep(100);
+    } while (GetTickCount() - started < 12000);
+    return NULL;
+}
+
+static BOOL CALLBACK filename_edit(HWND child, LPARAM out)
+{
+    WCHAR name[32];
+    if (IsWindowVisible(child) && GetClassNameW(child, name, ARRAYSIZE(name)) && !lstrcmpiW(name, L"Edit")) {
+        *(HWND *)out = child;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* Operate only on the enrolled fixture executable in this private XP overlay. */
+static BOOL trust_controls(void)
+{
+    WCHAR image[MAX_PATH];
+    DWORD n, started;
+    HWND dashboard = FindWindowW(L"XP25.DoctorAI.Dashboard.1", NULL), manager, picker, list;
+    LRESULT row;
+    DWORD_PTR result;
+    HWND combo, edit;
+    BOOL ok = FALSE;
+    if (!dashboard || !GetDlgItem(dashboard, 413)) return FALSE;
+    n = GetModuleFileNameW(NULL, image, ARRAYSIZE(image));
+    if (!n || n >= ARRAYSIZE(image)) return FALSE;
+    PostMessageW(dashboard, WM_COMMAND, 413, (LPARAM)GetDlgItem(dashboard, 413));
+    manager = await_dialog(dashboard, L"Trusted programs", 461);
+    if (!manager) return FALSE;
+    serial("DOCTORAI_TRUST_UI_STEP=manager\r\n");
+    list = GetDlgItem(manager, 461);
+    if (SendMessageW(list, LB_FINDSTRINGEXACT, -1, (LPARAM)image) != LB_ERR) goto done;
+    PostMessageW(manager, WM_COMMAND, 462, (LPARAM)GetDlgItem(manager, 462));
+    picker = await_dialog(manager, L"Select the program you trust", IDOK);
+    if (!picker) goto done;
+    serial("DOCTORAI_TRUST_UI_STEP=picker\r\n");
+    combo = GetDlgItem(picker, cmb13);
+    edit = NULL;
+    if (combo) EnumChildWindows(combo, filename_edit, (LPARAM)&edit);
+    if (!edit) edit = GetDlgItem(picker, edt1);
+    if (!edit || !SendMessageTimeoutW(edit, WM_SETTEXT, 0, (LPARAM)image,
+                                      SMTO_ABORTIFHUNG | SMTO_BLOCK, 2500, &result) || !result) {
+        PostMessageW(picker, WM_COMMAND, IDCANCEL, 0);
+        goto done;
+    }
+    serial("DOCTORAI_TRUST_UI_STEP=filename\r\n");
+    PostMessageW(GetDlgItem(picker, IDOK), BM_CLICK, 0, 0);
+    started = GetTickCount();
+    do {
+        row = SendMessageW(list, LB_FINDSTRINGEXACT, -1, (LPARAM)image);
+        if (row != LB_ERR) break;
+        Sleep(100);
+    } while (GetTickCount() - started < 12000);
+    if (row == LB_ERR) {
+        if (IsWindow(picker)) PostMessageW(picker, WM_COMMAND, IDCANCEL, 0);
+        goto done;
+    }
+    doctor_trust_load();
+    serial("DOCTORAI_TRUST_UI_STEP=listed\r\n");
+    if (!doctor_trust_process(GetCurrentProcessId())) goto done;
+    SendMessageW(list, LB_SETCURSEL, row, 0);
+    SendMessageW(manager, WM_COMMAND, MAKEWPARAM(461, LBN_SELCHANGE), (LPARAM)list);
+    SendMessageW(manager, WM_COMMAND, 463, (LPARAM)GetDlgItem(manager, 463));
+    doctor_trust_load();
+    ok = !doctor_trust_process(GetCurrentProcessId()) &&
+         SendMessageW(list, LB_FINDSTRINGEXACT, -1, (LPARAM)image) == LB_ERR;
+done:
+    PostMessageW(manager, WM_COMMAND, IDCANCEL, 0);
+    serial(ok ? "DOCTORAI_TRUST_UI=PASS\r\n" : "DOCTORAI_TRUST_UI=FAIL\r\n");
+    return ok;
+}
+
 int WINAPI wWinMain(HINSTANCE module,HINSTANCE previous,LPWSTR args,int show)
 {
     HKEY fixture;
@@ -159,6 +242,7 @@ int WINAPI wWinMain(HINSTANCE module,HINSTANCE previous,LPWSTR args,int show)
     unsigned i;
     BOOL ok=TRUE;
     (void)module; (void)previous; (void)show;
+    if (!lstrcmpW(args,L"--trust-ui")) return trust_controls() ? 0 : 1;
     if (!lstrcmpW(args,L"--benchmark")) return benchmark() ? 0 : 1;
     if (!wcsncmp(args,L"--benign ",9) && args[9]>=L'0' && args[9]<L'0'+(int)ARRAYSIZE(cases) && !args[10]) {
         ok=workload(args[9]-L'0');

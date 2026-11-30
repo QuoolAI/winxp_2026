@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-from doctor import MAX_BODY, NoRedirects, REVIEW
+from doctor import MAX_BODY, NoRedirects, REVIEW, validate_recovery
 
 
 def main():
@@ -20,6 +20,9 @@ def main():
     submit.add_argument('observation', type=Path)
     modes.add_parser('review')
     modes.add_parser('exceptions')
+    modes.add_parser('recoveries').add_argument('incident',type=int)
+    recovery=modes.add_parser('record-recovery')
+    recovery.add_argument('report',type=Path,help='private recovery.json from the offline repair')
     for mode in ('trust','untrust'):
         modes.add_parser(mode).add_argument('incident',type=int)
     feedback = modes.add_parser('feedback')
@@ -43,6 +46,24 @@ def main():
             parser.error('observation file exceeds the supported limit')
     elif args.mode == 'exceptions':
         route = '/v1/exceptions'
+    elif args.mode=='recoveries':
+        route+=f'/{args.incident}/recoveries'
+    elif args.mode=='record-recovery':
+        try:
+            with args.report.open('rb') as stream:
+                raw=stream.read(32769)
+            if len(raw)>32768: raise ValueError('report is too large')
+            report=json.loads(raw)
+            case=report['incident']
+            if type(case) is not int or case<=0 or report['status']!='verified':
+                raise ValueError('a verified report with its original incident ID is required')
+            components={name:{key:value[key] for key in ('previous','known_good','readback')}
+                        for name,value in report['components'].items()}
+            data=json.dumps(validate_recovery({'input_sha256':report['input_sha256'],
+                'repaired_sha256':report['disk_sha256'],'components':components})).encode()
+            route+=f'/{case}/recoveries'
+        except (KeyError,TypeError,AttributeError,ValueError,OSError) as error:
+            parser.error(str(error))
     elif args.mode in ('trust','untrust'):
         route += f'/{args.incident}/exception'
         data = json.dumps({'trusted':args.mode=='trust'}).encode()

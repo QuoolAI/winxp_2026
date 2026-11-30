@@ -17,8 +17,28 @@ from aero_visual import sha
 
 ROOT=Path(__file__).resolve().parents[1]
 
+def recovery_case(image,directory,endpoint,env):
+    """Correlate a real offline file change, restoration and owner-only receipt."""
+    sys.path.insert(0,str(ROOT/'tests'))
+    from test_doctor_recovery import exercise
+    cli=[sys.executable,str(ROOT/'components/doctorai/server/doctorctl.py'),'--server',endpoint]
+    def observed():
+        sample=directory/'offline-observation.json'
+        sample.write_text(json.dumps({'schema':1,'seconds':1,'sensors':{
+            'process':'unavailable','run_key':'unavailable','security_log':'unavailable','protected_files':'partial'},
+            'signals':{'protected_metadata_change':1}})+'\n')
+        return json.loads(subprocess.check_output(cli+['submit',str(sample)],env=env))['id']
+    exercise(image,directory/'recovery',component='user32.dll',on_damage=observed)
+    report=directory/'recovery/repair/recovery.json'
+    original=json.loads(report.read_text())
+    subprocess.run(cli+['record-recovery',str(report)],env=env,check=True,stdout=subprocess.DEVNULL)
+    rows=json.loads(subprocess.check_output(cli+['recoveries',str(original['incident'])],env=env))['recoveries']
+    if (len(rows)!=1 or rows[0]['operator_report']['repaired_sha256']!=original['disk_sha256'] or
+            rows[0]['operator_report']['components']['user32.dll']['readback']!=original['components']['user32.dll']['known_good']):
+        raise RuntimeError('recovery receipt did not match the guest bytes')
+    (directory/'recovery-receipt.json').write_text(json.dumps(rows[0],indent=2)+'\n')
 
-def run(media,image,directory,corpus_probe=None,positive=None):
+def run(media,image,directory,corpus_probe=None,positive=None,recovery=False):
     if any(not path.is_relative_to(ROOT/'.work') for path in (media,image,directory)):
         raise ValueError('use private engineer-owned work directories')
     if bool(corpus_probe)!=bool(positive): raise ValueError('supply both evaluation inputs')
@@ -67,6 +87,7 @@ def run(media,image,directory,corpus_probe=None,positive=None):
                     from doctor_model_evaluation import evaluate
                     secondary=json.loads((media/'client-tokens.json').read_text())['second']
                     evaluate(directory/'xp/corpus.json',positive,endpoint,secondary,ctx,directory/'model-evaluation.json')
+                if recovery: recovery_case(image,directory,endpoint,env)
             finally:
                 if vm.poll() is None:
                     with xp_lab.QMP() as q: q.call('system_powerdown')
@@ -78,7 +99,8 @@ def run(media,image,directory,corpus_probe=None,positive=None):
         (directory/'image-check.log').write_bytes(xp_lab.run(['qemu-img','check','server.qcow2']))
         (directory/'server.qcow2').chmod(0o400)
         (directory/'verified.json').write_text(json.dumps({'xp':json.loads((directory/'xp/checks.json').read_text()),
-            'server_disk_sha256':sha(directory/'server.qcow2'),'analysis_vm_shutdown':True},indent=2))
+            'server_disk_sha256':sha(directory/'server.qcow2'),'analysis_vm_shutdown':True,
+            'offline_recovery_receipt':recovery},indent=2))
     finally: os.chdir(old)
 
 
@@ -87,6 +109,8 @@ if __name__=='__main__':
     for n in ('media','image','output'): p.add_argument('--'+n,required=True,type=Path)
     p.add_argument('--corpus-probe',type=Path)
     p.add_argument('--positive',type=Path)
+    p.add_argument('--recovery-fixture',action='store_true')
     args=p.parse_args()
     run(args.media.resolve(),args.image.resolve(),args.output.resolve(),
-        args.corpus_probe.resolve() if args.corpus_probe else None,args.positive.resolve() if args.positive else None)
+        args.corpus_probe.resolve() if args.corpus_probe else None,args.positive.resolve() if args.positive else None,
+        args.recovery_fixture)

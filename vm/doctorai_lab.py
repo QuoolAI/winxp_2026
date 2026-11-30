@@ -113,7 +113,7 @@ def relay_observation(session,directory,connection,model_port,external,policy):
 
 
 def test(image, output, accel, cpus, relay, model_port=None, external=None, policy_probe=None, corpus=None,
-         performance=False):
+         performance=False, trust=False):
     if any(not path.is_relative_to(ROOT/'.work') for path in (image, output)):
         raise ValueError('use private .work files')
     manifest = json.loads((image.parent/'image.json').read_text())
@@ -136,6 +136,7 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
     if corpus:
         if not corpus.is_relative_to(ROOT/'.work'): raise ValueError('private corpus probe required')
         commands.append(r'start "" /wait C:\xp25\doctor_corpus.exe')
+        if trust: commands.append(r'start "" /wait C:\xp25\doctor_corpus.exe --trust-ui')
         if performance: commands.append(r'start "" /wait C:\xp25\doctor_corpus.exe --benchmark')
     elif performance:
         raise ValueError('supply the native corpus probe for sensor measurements')
@@ -178,6 +179,9 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
             session.expect('DOCTORAI_SELFTEST=PASS',timeout=85)
             session.expect('DOCTORAI_POLICY_ROUNDTRIP=PASS',timeout=3)
             checks['process_registry_and_review_selftest'] = True
+            if trust:
+                session.expect('DOCTORAI_PROGRAM_TRUST=PASS',timeout=8)
+                checks['enroll_match_change_revoke_program_preference'] = True
             checks['selftest_observer_wait_ms'] = round((time.monotonic()-started)*1000)
             session.expect('DOCTORAI_STATUS=VISIBLE',timeout=75)
             checks['control_panel_launch'] = True
@@ -196,6 +200,9 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
                 if len(fixtures)!=6: raise RuntimeError('incomplete guest workload evidence')
                 (output/'corpus.json').write_text(json.dumps(fixtures,indent=2)+'\n')
                 checks['controlled_unsigned_workloads']=len(fixtures)
+                if trust:
+                    session.expect('DOCTORAI_TRUST_UI=PASS',timeout=65)
+                    checks['program_preferences_dialog_add_and_remove']=True
             if performance:
                 match=session.expect(r'DOCTORAI_PERFORMANCE (\{[^\r\n]+\})',timeout=60)
                 metrics=json.loads(match[1])
@@ -233,7 +240,8 @@ if __name__ == '__main__':
     parser.add_argument('--policy-probe',type=Path)
     parser.add_argument('--corpus-probe',type=Path)
     parser.add_argument('--performance',action='store_true')
+    parser.add_argument('--trust', action='store_true', help='require native per-user program identity tests')
     args = parser.parse_args()
     test(args.image.resolve(), args.output.resolve(), args.accel, args.cpus, args.relay, args.model_port, args.analyst_url,
          args.policy_probe.resolve() if args.policy_probe else None,
-         args.corpus_probe.resolve() if args.corpus_probe else None,args.performance)
+         args.corpus_probe.resolve() if args.corpus_probe else None,args.performance,args.trust)
