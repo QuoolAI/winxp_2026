@@ -52,9 +52,11 @@ class QuoolLab:
 
     def click(self, x, y):
         self.move(x, y)
+        time.sleep(0.12)
         for down in (True, False):
             self.qmp.call('input-send-event', {'events': [
                 {'type': 'btn', 'data': {'down': down, 'button': 'left'}}]})
+            time.sleep(0.15 * self.ui.scale)
 
     def command(self, command, marker=None):
         if not marker:
@@ -128,8 +130,8 @@ class QuoolLab:
 
     def scenario(self):
         self.ui.key('esc', 'esc')
-        for args, mark in [('--watch', 'WATCH_READY'), ('--mock-config', 'MOCK_CONFIGURED'), ('--mock', 'MOCK_READY')]:
-            self.command(r'D:\quool_probe.exe ' + args, 'QUOOL_' + mark)
+        for marker in ('WATCH_READY','MOCK_CONFIGURED','MOCK_READY'):
+            self.expect('QUOOL_'+marker, timeout=25)
         self.open_help()
         self.shot('01-start-menu-help')
         self.checks['explorer_start_menu_help'] = True
@@ -140,7 +142,12 @@ class QuoolLab:
         self.shot('02-display-settings')
         start = time.monotonic()
         resolution_start = len(self.serial())
-        self.pick(slider, r'QUOOL_ARTICLE title=Screen resolution \| source=Built-in reference')
+        self.click(*self.coords(r'QUOOL_CAPTION #32770', resolution_start))
+        self.move(*slider)
+        self.target_outline(slider, resolution_start)
+        self.click(*slider)
+        self.expect(r'QUOOL_ARTICLE title=Screen resolution \| source=Built-in reference', resolution_start)
+        self.checks['stock_display_caption'] = True
         self.checks['screen_resolution_offline'] = True
         self.checks['selection_observed_ms'] = round((time.monotonic() - start) * 1000)
         self.shot('03-screen-resolution')
@@ -164,7 +171,7 @@ class QuoolLab:
         self.shot('05-existing-caption-button')
         mark = len(self.serial())
         self.click(*help_button)
-        self.expect('QUOOL_FIXTURE_CAPTION', mark)
+        # The companion handles the native Help slot before the application's handler.
         self.move(*button)
         self.expect(r'QUOOL_HIGHLIGHT x=', mark)
         self.click(*button)
@@ -199,8 +206,28 @@ class QuoolLab:
         self.command('notepad.exe', 'QUOOL_NOTEPAD_EDIT')
         self.shot('06-notepad')
         notepad = self.coords('QUOOL_NOTEPAD_EDIT', mark)
-        self.pick(notepad, 'QUOOL_ARTICLE title=Text field')
+        caption = self.coords('QUOOL_CAPTION Notepad', mark)
+        self.click(*caption)
+        self.move(*notepad)
+        self.target_outline(notepad, mark)
+        mark = len(self.serial())
+        self.click(*caption)
+        self.expect('QUOOL_SELECTION_ENDED', mark)
+        mark = len(self.serial())
+        self.click(*self.coords('QUOOL_CAPTION Notepad', mark))
+        self.expect('QUOOL_SELECTION_ARMED', mark)
+        self.move(*notepad)
+        self.target_outline(notepad, mark)
+        self.click(*notepad)
+        self.expect('QUOOL_ARTICLE title=Text field', mark)
+        self.checks['ordinary_caption_and_second_click_cancel'] = True
         self.checks['notepad_selection'] = True
+        self.close_article()
+        self.click(*notepad)
+        mark = len(self.serial())
+        self.ui.key('f1')
+        self.expect('QUOOL_ARTICLE title=Text field', mark)
+        self.checks['stock_notepad_f1'] = True
         self.close_article()
         self.ui.key('alt-f4')
         mark = len(self.serial())
@@ -231,9 +258,40 @@ class QuoolLab:
         return self.checks
 
 
+    def frame_cases(self):
+        self.expect('QUOOL_WATCH_READY')
+        for name, change in [('luna',None),('classic','classic'),('aero',f'apply {av.STYLE} Aero NormalSize')]:
+            if change:
+                marker='XP25_AERO_CLASSIC' if name=='classic' else 'XP25_AERO_APPLY'
+                if self.ui.probe(change,marker)!='0x00000000':
+                    raise RuntimeError('theme switch failed: '+name)
+            mark=len(self.serial())
+            self.command(r'D:\quool_probe.exe --frame-cases')
+            end=self.expect(r'QUOOL_FRAME_MATRIX=(PASS|FAIL)',mark,timeout=150)
+            self.checks[name]={'pass':end[1]=='PASS','observations':[
+                line for line in self.serial()[mark:].splitlines() if line.startswith('QUOOL_FRAME_')]}
+        if not all(self.checks[name]['pass'] for name in ('luna','classic','aero')):
+            raise RuntimeError('frame cases failed; see per-theme observations')
+
+    def live(self):
+        self.expect('QUOOL_WATCH_READY')
+        self.expect('QUOOL_MOCK_CONFIGURED')
+        self.open_help()
+        self.shot('live-index')
+        self.close_article()
+        mark = len(self.serial())
+        self.command('control desk.cpl,,4', 'QUOOL_DISPLAY id=1808')
+        slider = self.coords(r'QUOOL_DISPLAY id=1808 class=msctls_trackbar32', mark)
+        self.pick(slider, r'QUOOL_ARTICLE title=Screen resolution \| source=Built-in reference')
+        mark = len(self.serial())
+        self.click(*self.coords('QUOOL_ASK', self.serial().rfind('QUOOL_ARTICLE title=Screen resolution')))
+        self.expect(r'QUOOL_ARTICLE title=Screen resolution \| source=AI explanation', mark, timeout=50)
+        self.shot('live-model-article')
+        self.checks['live_https_article'] = True
+
     def protection(self):
         self.ui.key('esc', 'esc')
-        self.command(r'D:\quool_probe.exe --watch', 'QUOOL_WATCH_READY')
+        self.expect('QUOOL_WATCH_READY')
         self.command(r'D:\quool_probe.exe --off-desktop', 'QUOOL_OFF_DESKTOP_REJECTED')
         self.checks['alternate_desktop_launch_declined'] = True
         self.command(r'C:\WINDOWS\QuoolAI.exe', 'QUOOL_ARTICLE title=Windows interface help')
@@ -264,7 +322,7 @@ class QuoolLab:
         return self.checks
 
 
-def run_lab(image, iso, output, cpus, accel, protection_only):
+def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, frame_cases=False):
     if not output.is_relative_to(ROOT / '.work') or not image.is_relative_to(ROOT / '.work'):
         raise ValueError('this lab requires a private .work candidate and run path')
     manifest = json.loads((image.parent / 'image.json').read_text())
@@ -277,6 +335,16 @@ def run_lab(image, iso, output, cpus, accel, protection_only):
     os.chdir(output)
     try:
         av.lab.run(['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', image, 'disk.qcow2'])
+        bootstrap = output/'QuoolAILab.cmd'
+        cmd = ['@echo off']
+        if not protection_only:
+            cmd.append(r'D:\quool_probe.exe '+('--live-config' if model_port else '--mock-config'))
+        cmd.append(r'start "" D:\quool_probe.exe --watch')
+        if not model_port and not protection_only:
+            cmd.append(r'start "" D:\quool_probe.exe --mock')
+        bootstrap.write_bytes(('\r\n'.join(cmd)+'\r\n').encode('ascii'))
+        with av.lab.partition(output/'disk.qcow2',True) as device:
+            av.lab.run(['ntfscp','-t',device,bootstrap,'/Documents and Settings/All Users/Start Menu/Programs/Startup/QuoolAILab.cmd'])
         command = ['qemu-system-i386', '-name', output.name, '-machine', 'pc-i440fx-8.2',
                    '-accel', accel if accel == 'kvm' else 'tcg,thread=single',
                    '-cpu', 'qemu32', '-m', '1024', '-smp', str(cpus), '-nodefaults', '-nic', 'none',
@@ -286,6 +354,11 @@ def run_lab(image, iso, output, cpus, accel, protection_only):
                    '-drive', f'file={iso},format=raw,readonly=on,if=ide,index=2,media=cdrom',
                    '-rtc', 'base=localtime', '-boot', 'order=c', '-pidfile', 'qemu.pid',
                    '-no-reboot', '-no-shutdown', '-daemonize']
+        if model_port:
+            if not 1 <= model_port <= 65535: raise ValueError('invalid loopback model port')
+            idx = command.index('-nic')
+            command[idx:idx+2] = ['-netdev', f'user,id=qa,restrict=on,guestfwd=tcp:10.0.2.100:11434-cmd:/usr/bin/nc 127.0.0.1 {model_port}',
+                                  '-device', 'rtl8139,netdev=qa,mac=52:54:00:25:00:02']
         inputs = {'command': command, 'image': str(image), 'image_sha256': manifest['disk_sha256'],
                   'iso_sha256': av.sha(iso), 'harness_sha256': av.sha(Path(__file__)),
                   'protection_only': protection_only}
@@ -296,7 +369,11 @@ def run_lab(image, iso, output, cpus, accel, protection_only):
             av.logon(output, qmp, scale)
             lab = QuoolLab(output, qmp, scale)
             try:
-                if protection_only:
+                if frame_cases:
+                    lab.frame_cases()
+                elif model_port:
+                    lab.live()
+                elif protection_only:
                     lab.protection()
                 else:
                     lab.scenario()
@@ -321,6 +398,8 @@ if __name__ == '__main__':
     p.add_argument('--cpus', type=int, choices=(1, 2), default=1)
     p.add_argument('--accel', choices=('kvm', 'tcg'), default='kvm')
     p.add_argument('--protection-only', action='store_true')
+    p.add_argument('--model-port', type=int, help='forward only the test HTTPS endpoint on host loopback')
+    p.add_argument('--frame-cases',action='store_true')
     args = p.parse_args()
     run_lab(args.image.resolve(), args.iso.resolve(), args.output.resolve(), args.cpus, args.accel,
-            args.protection_only)
+            args.protection_only, args.model_port, args.frame_cases)

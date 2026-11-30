@@ -31,6 +31,8 @@ static BOOL select_pressed, escape_pressed, hotkey_registered, caption_start;
 static POINT clicked;
 static DWORD select_started;
 static QuaContext current;
+static QuoolAI_Description app_doc;
+static BOOL have_app_doc, deferred;
 static QuaSettings settings;
 static QuaRequest *request;
 static HANDLE worker;
@@ -55,6 +57,13 @@ static void render_offline(const WCHAR *status)
     char body[2000];
     const char *summary = entry->summary;
     const char *title = entry->title;
+    if (have_app_doc) {
+        SetDlgItemTextW(article, ID_TITLE, app_doc.title);
+        SetDlgItemTextW(article, ID_TEXT, view_mode==2 && app_doc.troubleshooting[0] ?
+                        app_doc.troubleshooting : app_doc.description);
+        SetDlgItemTextW(article, ID_SOURCE, status ? status : L"Application-provided documentation (local)");
+        return;
+    }
     if (current.topic == Q_GENERAL && current.role != Q_UNKNOWN) {
         title = qua_role_name(current.role);
         summary = "QuoolAI identified the control type. Local help does not identify the exact command or setting here.";
@@ -78,6 +87,7 @@ static void cancel_request(const WCHAR *status)
 {
     if (request) InterlockedExchange(&request->cancelled, 1);
     network_visible = FALSE;
+    deferred = FALSE;
     SetDlgItemTextW(article, ID_AI, L"Ask AI");
     if (status) render_offline(status);
 }
@@ -97,7 +107,11 @@ static void start_request(void)
         }
     }
     if (worker) {
-        render_offline(L"A previous request is still closing. Try again shortly.");
+        if (request && request->cancelled) {
+            deferred = TRUE;
+            render_offline(L"Waiting for the previous AI request to close...");
+            SetDlgItemTextW(article, ID_AI, L"Cancel request");
+        }
         return;
     }
     request = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *request);
@@ -140,10 +154,14 @@ static void poll_request(void)
                 SetDlgItemTextW(article, ID_SOURCE, L"AI explanation. Details may be inferred.");
             }
         }
-        HeapFree(GetProcessHeap(), 0, request);
-        request = NULL;
-        cancel_request(NULL);
-    } else if (network_visible && GetTickCount() - request->started >= 12000) {
+        {
+            BOOL restart=deferred;
+            HeapFree(GetProcessHeap(),0,request);
+            request=NULL;
+            cancel_request(NULL);
+            if (restart && IsWindowVisible(article)) start_request();
+        }
+    } else if (network_visible && GetTickCount() - request->started >= QUA_REQUEST_MS) {
         cancel_request(L"AI request timed out. Offline help is shown.");
     }
 }
@@ -170,9 +188,10 @@ static void position_article(const RECT *anchor)
     SetWindowPos(article, NULL, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-static void show_article(const QuaContext *context, const RECT *anchor)
+static void show_article(const QuaContext *context, const RECT *anchor, HWND root)
 {
     current = *context;
+    have_app_doc = root && current.topic == Q_GENERAL && qua_app_description(root,current.help_id,&app_doc);
     view_mode = 0;
     cancel_request(NULL);
     SendDlgItemMessageW(article, ID_TOPICS, CB_SETCURSEL, context->topic, 0);
@@ -180,7 +199,7 @@ static void show_article(const QuaContext *context, const RECT *anchor)
     if (anchor) position_article(anchor);
     ShowWindow(article, SW_SHOWNORMAL);
     SetForegroundWindow(article);
-    if (settings.enabled && current.topic == Q_GENERAL && current.role != Q_UNKNOWN)
+    if (settings.enabled && !have_app_doc && current.topic == Q_GENERAL && current.role != Q_UNKNOWN)
         start_request();
 }
 
@@ -189,7 +208,7 @@ static void show_index(void)
     QuaContext blank;
     ZeroMemory(&blank, sizeof blank);
     if (!qua_default_desktop()) return;
-    show_article(&blank, NULL);
+    show_article(&blank, NULL, NULL);
 }
 
 static void stop_select(void)
@@ -199,11 +218,13 @@ static void stop_select(void)
     if (target && GetCursor() == help_cursor) SetCursor(LoadCursorW(NULL, IDC_ARROW));
     mouse_hook = NULL;
     key_hook = NULL;
+    RemovePropW(broker, L"XP25.QuoolAI.Selection");
     target = NULL;
     select_pressed = FALSE;
     escape_pressed = FALSE;
     KillTimer(broker, TIMER_SELECTION);
     ShowWindow(outline, SW_HIDE);
+    PostMessageW(broker, QUA_CAPTION_REFRESH, 0, 0);
 }
 
 static LRESULT CALLBACK select_mouse(int code, WPARAM message, LPARAM data)
@@ -255,6 +276,7 @@ static void start_select(HWND root, BOOL from_caption)
         stop_select();
         return;
     }
+    SetPropW(broker, L"XP25.QuoolAI.Selection", root);
     last_target = root;
     select_started = GetTickCount();
     SetCursor(help_cursor);
@@ -302,7 +324,7 @@ static void inspect(HWND root, HWND item, POINT point)
     RECT rect;
     if (!GetWindowRect(item, &rect) || !qua_context(root, item, point, &found)) return;
     last_target = root;
-    show_article(&found, &rect);
+    show_article(&found, &rect, root);
 }
 
 static INT_PTR CALLBACK settings_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
@@ -413,13 +435,13 @@ static INT_PTR CALLBACK article_proc(HWND window, UINT message, WPARAM wparam, L
         } else if (command == ID_TOPICS && HIWORD(wparam) == CBN_SELCHANGE) {
             ZeroMemory(&blank, sizeof blank);
             blank.topic = (QuaTopic)SendDlgItemMessageW(window, ID_TOPICS, CB_GETCURSEL, 0, 0);
-            show_article(&blank, NULL);
+            show_article(&blank, NULL, NULL);
         } else if (command == ID_DETAILS || command == ID_TROUBLE || command == ID_RELATED) {
             view_mode = command == ID_DETAILS ? 1 : command == ID_TROUBLE ? 2 : 3;
             cancel_request(NULL);
             render_offline(NULL);
         } else if (command == ID_AI) {
-            if (network_visible) cancel_request(L"AI request cancelled. Offline help is shown.");
+            if (network_visible || deferred) cancel_request(L"AI request cancelled. Offline help is shown.");
             else start_request();
         } else if (command == ID_SETTINGS_BUTTON) {
             cancel_request(NULL);
@@ -471,6 +493,9 @@ static LRESULT CALLBACK broker_proc(HWND window, UINT message, WPARAM wparam, LP
             last_hotkey = now;
         }
         return 0;
+    case QUA_CAPTION_REFRESH:
+        qua_caption_refresh();
+        return 0;
     case WM_QUOOL_START:
         start_select((HWND)wparam, TRUE);
         return 0;
@@ -490,6 +515,7 @@ static LRESULT CALLBACK broker_proc(HWND window, UINT message, WPARAM wparam, LP
         point.x = (short)LOWORD(lparam);
         point.y = (short)HIWORD(lparam);
         stop_select();
+        if (qua_caption_at(root, point)) return 0;
         item = qua_pick(root, point, &rect);
         if (item == root && from_caption &&
             SendMessageTimeoutW(root, WM_NCHITTEST, 0, lparam, SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, &hit) &&
@@ -500,6 +526,15 @@ static LRESULT CALLBACK broker_proc(HWND window, UINT message, WPARAM wparam, LP
         stop_select();
         return 0;
     case WM_QUOOL_INDEX:
+        {
+            QuaSettings latest;
+            qua_settings_load(&latest);
+            if (memcmp(&settings, &latest, sizeof latest)) {
+                cancel_request(NULL);
+                ZeroMemory(cache, sizeof cache);
+                settings = latest;
+            }
+        }
         last_target = GetForegroundWindow();
         show_index();
         return 0;
@@ -527,6 +562,7 @@ static LRESULT CALLBACK broker_proc(HWND window, UINT message, WPARAM wparam, LP
         }
         return 0;
     case WM_DESTROY:
+        qua_caption_close();
         stop_select();
         cancel_request(NULL);
         if (hotkey_registered) UnregisterHotKey(window, 1);
@@ -574,6 +610,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     article = CreateDialogParamW(instance, MAKEINTRESOURCEW(ID_ARTICLE), NULL, article_proc, 0);
     if (!article) return 4;
     hotkey_registered = RegisterHotKey(broker, 1, MOD_CONTROL | MOD_ALT, VK_F1);
+    qua_caption_init(broker, instance, WM_QUOOL_START, WM_QUOOL_INSPECT);
     notify(NIM_ADD);
     if (!resident) {
         last_target = GetForegroundWindow();

@@ -150,3 +150,21 @@ polling. These measurements cover the application and lab harness.
 High-cycle leak testing, direct frame and window-creation benchmarks,
 complete Winlogon lock/unlock exercises, live AI model latency, and the
 wider application compatibility matrix remain open.
+
+## Caption broker and native HTTPS, 2026-11-29
+
+The resident session process draws a system-themed question mark on a separate non-activating window. Before placing it the broker verifies that the application's original frame reports the expected caption hits. Existing HTHELP uses its existing slot. Ordinary captions use space just left of the original controls. Move/size events suspend decorations. The broker checks foreground, overlap, executable identity, desktop and password controls. Full-client custom chrome, topmost, RTL and tool windows are excluded. There is a bounded table of 64 exposed eligible frames. Native F1 forwarding covers a limited list of installed stock applications and known property sheets. The optional adapter can handle WM_HELP inside participating applications.
+
+`components/quoolai/developer.h` registers a local control description and troubleshooting text against the owning executable's file identity, last write time and Win32 help ID. The model request uses only built-in descriptions and role names. The disk write caching map checks the device property page's sibling identifiers before selecting its article.
+
+The private NT 5.1 HTTPS build links Mbed TLS 3.6.8, uses CryptoAPI entropy, verifies the certificate and hostname and accepts HTTP responses with bounded explicit lengths or chunked encoding. The worker and cancellation code run outside the window manager. The OpenAI-compatible provider and model are configurable. The local model test used Qwen2.5 1.5B Instruct Q4_K_M with llama.cpp b7694. Authenticated OpenAI and an Ollama service remain untested.
+
+```sh
+/usr/bin/python3 build/quoolai_tls.py --help
+python3 build/quoolai_build.py --toolchain .work/toolchain/usr/bin --guest-modules .work/quoolai-01/inventory --tls .work/https/port/mbedtls-3.6.8 --output .work/tls-rebuild
+python3 vm/quoolai_lab.py --image .work/tls-up-09/disk.qcow2 --iso .work/tls-09.iso --output .work/repeat-up
+cc -Wall -Wextra -Werror tests/quool_http.c components/quoolai/http_response.c components/xp25-agent/runtime/xp25_base.c -o .work/https/http-test
+.work/https/http-test
+```
+
+The reproducible TLS inputs are the [Mbed TLS release](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8), archive SHA-256 `bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b`, and Mozilla CA bundle SHA-256 `427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285`. Public-root candidate hashes are `aa9113b590c51ce76156809d7a5f77dfa68a430a0ff0e1bd5534ac48f40d56c4` (UP) and `c56d7bac086ce9a30638e5664ef79504df06156b891b40a4f6cce48827a74efb` (MP). Both contain QuoolAI.exe `9008b204de36bddbbc848f847a6025167c72d550a2793010aedeafdd3c79ac16`. Each image directory contains its base, guest-file readbacks and image check. The actual test article and screenshot are under `.work/https/test-cert-02/` and `.work/model-kvm-08/`.

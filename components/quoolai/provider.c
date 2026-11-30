@@ -145,11 +145,12 @@ static BOOL build_body(const QuaRequest *request, XP25_BUF *body)
     return xp25_jw_ok(&writer);
 }
 
-static BOOL add_auth(HINTERNET http, const WCHAR *endpoint)
+static BOOL auth_header(const WCHAR *endpoint, WCHAR header[300])
 {
     static const WCHAR bearer[] = L"Authorization: Bearer ";
     PCREDENTIALW credential;
-    WCHAR header[300], name[460];
+    WCHAR name[460];
+    header[0] = 0;
     DWORD count;
     BOOL ok = FALSE;
     credential_name(name, endpoint);
@@ -161,8 +162,7 @@ static BOOL add_auth(HINTERNET http, const WCHAR *endpoint)
         lstrcpyW(header, bearer);
         CopyMemory(header + ARRAYSIZE(bearer) - 1, credential->CredentialBlob, count * sizeof(WCHAR));
         header[ARRAYSIZE(bearer) - 1 + count] = 0;
-        ok = WinHttpAddRequestHeaders(http, header, -1, WINHTTP_ADDREQ_FLAG_ADD);
-        SecureZeroMemory(header, sizeof header);
+        ok = TRUE;
     }
     SecureZeroMemory(credential->CredentialBlob, credential->CredentialBlobSize);
     CredFree(credential);
@@ -171,7 +171,7 @@ static BOOL add_auth(HINTERNET http, const WCHAR *endpoint)
 
 static BOOL pending(QuaRequest *job)
 {
-    return !InterlockedCompareExchange(&job->cancelled, 0, 0) && GetTickCount() - job->started < 12000;
+    return !InterlockedCompareExchange(&job->cancelled, 0, 0) && GetTickCount() - job->started < QUA_REQUEST_MS;
 }
 
 static BOOL extract_text(QuaRequest *job, const XP25_BUF *response)
@@ -198,6 +198,7 @@ DWORD WINAPI qua_generate(void *data)
     DWORD status, bytes = sizeof status, read;
     WCHAR host[256], path[430];
     char chunk[2048];
+    WCHAR authorization[300] = {0};
     URL_COMPONENTS parts;
     XP25_BUF body, response;
     xp25_buf_init(&body);
@@ -205,9 +206,18 @@ DWORD WINAPI qua_generate(void *data)
     job->status = L"AI service unavailable. Offline help is shown.";
     if (!endpoint_parts(job->settings.endpoint, &parts, host, ARRAYSIZE(host), path, ARRAYSIZE(path)) ||
         !build_body(job, &body) || !pending(job)) goto done;
+    if (parts.nScheme == INTERNET_SCHEME_HTTPS && !auth_header(job->settings.endpoint, authorization)) goto done;
+#ifdef QUOOL_MBEDTLS
+    if (parts.nScheme == INTERNET_SCHEME_HTTPS) {
+        extern BOOL qua_https(QuaRequest *, const WCHAR *, unsigned, const WCHAR *, const WCHAR *, const XP25_BUF *, XP25_BUF *);
+        if (qua_https(job, host, parts.nPort, path, authorization, &body, &response) &&
+            extract_text(job, &response)) job->status = NULL;
+        goto done;
+    }
+#endif
     session = WinHttpOpen(L"QuoolAI/1", WINHTTP_ACCESS_TYPE_NO_PROXY,
                           WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session || !WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000)) goto done;
+    if (!session || !WinHttpSetTimeouts(session, 3500, 3500, 3500, 32000)) goto done;
     if (parts.nScheme == INTERNET_SCHEME_HTTPS &&
         !WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocol, sizeof protocol)) {
         job->status = L"This Windows installation cannot negotiate the required TLS. Offline help is shown.";
@@ -219,7 +229,7 @@ DWORD WINAPI qua_generate(void *data)
         WINHTTP_DEFAULT_ACCEPT_TYPES, parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
     if (!request || !WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &policy, sizeof policy))
         goto done;
-    if (parts.nScheme == INTERNET_SCHEME_HTTPS && !add_auth(request, job->settings.endpoint)) goto done;
+    if (*authorization && !WinHttpAddRequestHeaders(request, authorization, -1, WINHTTP_ADDREQ_FLAG_ADD)) goto done;
     if (!pending(job) || !WinHttpSendRequest(request, L"Content-Type: application/json\r\n",
             -1, body.data, (DWORD)body.len, (DWORD)body.len, 0) || !pending(job) ||
         !WinHttpReceiveResponse(request, NULL)) goto done;
@@ -239,6 +249,7 @@ DWORD WINAPI qua_generate(void *data)
             goto done;
     }
 done:
+    SecureZeroMemory(authorization, sizeof authorization);
     if (request) WinHttpCloseHandle(request);
     if (connect) WinHttpCloseHandle(connect);
     if (session) WinHttpCloseHandle(session);

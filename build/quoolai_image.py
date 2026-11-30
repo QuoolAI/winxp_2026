@@ -18,7 +18,7 @@ EXPECTED = 'XP25Help.exe'
 REPLACEMENT = r'C:\WINDOWS\QuoolAI.exe'
 
 
-def prepare(base, expected, binary, output, mp_kernel=None, mp_hal=None):
+def prepare(base, expected, binary, output, mp_kernel=None, mp_hal=None, roots=None):
     if not output.is_relative_to(ROOT / '.work') or '.work' not in base.parts:
         raise ValueError('private .work image and output required')
     if base.stat().st_mode & 0o222 or sha(base) != expected:
@@ -30,6 +30,10 @@ def prepare(base, expected, binary, output, mp_kernel=None, mp_hal=None):
         raise ValueError('executable must match the import-checked build')
     if bool(mp_kernel) != bool(mp_hal):
         raise ValueError('an MP kernel and HAL must be supplied as a pair')
+    if bool(report.get('https')) != bool(roots):
+        raise ValueError('a TLS build requires its CA bundle')
+    if roots and (not roots.is_relative_to(ROOT/'.work') or roots.stat().st_size > 1024*1024):
+        raise ValueError('expected a local PEM trust bundle')
     output.mkdir(parents=True, exist_ok=False)
     disk = output / 'disk.qcow2'
     before = Path.cwd()
@@ -53,6 +57,15 @@ def prepare(base, expected, binary, output, mp_kernel=None, mp_hal=None):
                 raise ValueError('unexpected change in the Help string table')
             staged = {'/WINDOWS/QuoolAI.exe': binary, '/WINDOWS/explorer.exe': patched,
                       '/xp25/quoolai-explorer-before.exe': old}
+            startup = output / 'QuoolAI.cmd'
+            startup.write_bytes(b'@echo off\r\nstart "" "%SystemRoot%\\QuoolAI.exe" --resident\r\n')
+            staged['/Documents and Settings/All Users/Start Menu/Programs/Startup/QuoolAI.cmd'] = startup
+            if roots:
+                license_file = binary.parent/'QuoolAI-TLS-LICENSE.txt'
+                if sha(license_file) != report['https']['license_sha256']:
+                    raise ValueError('TLS license does not match the build')
+                staged['/WINDOWS/QuoolAI-roots.pem'] = roots
+                staged['/WINDOWS/QuoolAI-TLS-LICENSE.txt'] = license_file
             if mp_kernel:
                 staged['/WINDOWS/system32/xp25krnl.exe'] = mp_kernel
                 staged['/WINDOWS/system32/xp25hal.dll'] = mp_hal
@@ -80,6 +93,8 @@ if __name__ == '__main__':
     for arg in ('base', 'binary', 'output', 'mp-kernel', 'mp-hal'):
         p.add_argument('--' + arg, required=arg not in ('mp-kernel', 'mp-hal'), type=Path)
     p.add_argument('--sha256', required=True)
+    p.add_argument('--roots', type=Path)
     a = p.parse_args()
     print(prepare(a.base.resolve(), a.sha256, a.binary.resolve(), a.output.resolve(),
-                  a.mp_kernel.resolve() if a.mp_kernel else None, a.mp_hal.resolve() if a.mp_hal else None))
+                  a.mp_kernel.resolve() if a.mp_kernel else None, a.mp_hal.resolve() if a.mp_hal else None,
+                  a.roots.resolve() if a.roots else None))

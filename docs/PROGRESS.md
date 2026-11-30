@@ -1,6 +1,10 @@
 # Development progress
 
-## Current checkpoint
+## Caption and HTTPS engineering checkpoint, 2026-11-29
+
+The two-vCPU KVM guest exercised the existing Display Properties Help button and a new Notepad caption button, including selection cancellation, F1 in the editor, the selected article, password-window exclusion and a clean shutdown. A separate single-vCPU guest displayed a real local-model article over certificate-validated HTTPS. The test CA is confined to a disposable test image. Public-root UP and MP candidates and reproduction details are in [QuoolAI](quoolai.md).
+
+## Earlier preview
 
 2026-11-29, QuoolAI engineering preview on `xp25-quoolai`.
 * Audited the installed XP25 Help components and separate Classic and themed

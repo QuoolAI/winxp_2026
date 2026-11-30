@@ -113,7 +113,7 @@ cleanup:
     CloseHandle(received);
 }
 
-static void mock_config(void)
+static void mock_config(BOOL live)
 {
     char path[MAX_PATH];
     if (FAILED(SHGetFolderPathA(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, path)) ||
@@ -121,10 +121,27 @@ static void mock_config(void)
     lstrcatA(path, "\\QuoolAI");
     CreateDirectoryA(path, NULL);
     lstrcatA(path, "\\settings.ini");
-    if (WritePrivateProfileStringA("AI", "Endpoint", "http://127.0.0.1:11434/v1/chat/completions", path) &&
-        WritePrivateProfileStringA("AI", "Model", "gpt-4.1-mini", path) &&
+    if (WritePrivateProfileStringA("AI", "Endpoint", live ? "https://10.0.2.100:11434/v1/chat/completions" : "http://127.0.0.1:11434/v1/chat/completions", path) &&
+        WritePrivateProfileStringA("AI", "Model", live ? "xp25-local" : "gpt-4.1-mini", path) &&
         WritePrivateProfileStringA("AI", "Enabled", "1", path))
         emit("QUOOL_MOCK_CONFIGURED\r\n");
+}
+
+static void caption_position(HWND root, const char *class_name)
+{
+    HWND w = NULL;
+    RECT r;
+    POINT p;
+    char line[128];
+    while ((w = FindWindowExW(NULL,w,L"XP25.QuoolAI.Caption",NULL)) != NULL) {
+        if ((HWND)GetPropW(w,L"XP25.QuoolAI.Frame") != root) continue;
+        if (!IsWindowVisible(w) || !GetWindowRect(w, &r)) continue;
+        p.x = (r.left + r.right) / 2; p.y = (r.top + r.bottom) / 2;
+        if (WindowFromPoint(p) != w) continue;
+        wsprintfA(line, "QUOOL_CAPTION %s x=%d y=%d\r\n", class_name, p.x, p.y);
+        emit(line);
+        return;
+    }
 }
 
 static void watch(void)
@@ -139,12 +156,16 @@ static void watch(void)
     unsigned requests = 0;
     HANDLE received = NULL;
     RECT rect, previous_rect;
-    HWND previous_foreground = NULL;
+    HWND previous_foreground = NULL, selected = NULL;
     HANDLE unique = CreateMutexW(NULL, FALSE, L"XP25.QuoolAI.TestObserver");
     if (!unique || GetLastError() == ERROR_ALREADY_EXISTS) return;
     SetRectEmpty(&previous_rect);
     emit("QUOOL_WATCH_READY\r\n");
     for (;;) {
+        HWND broker = FindWindowExW(HWND_MESSAGE, NULL, L"XP25.QuoolAI.Broker.1", NULL);
+        HWND selection = broker ? (HWND)GetPropW(broker, L"XP25.QuoolAI.Selection") : NULL;
+        if (selection != selected) emit(selection ? "QUOOL_SELECTION_ARMED\r\n" : "QUOOL_SELECTION_ENDED\r\n");
+        selected = selection;
         window = FindWindowA("#32770", "QuoolAI");
         if (window && IsWindowVisible(window)) {
             GetDlgItemTextA(window, 200, title, sizeof title);
@@ -197,6 +218,9 @@ static void watch(void)
         visible = foreground && GetClassNameA(foreground, window_class, sizeof window_class);
         if (visible && previous_foreground != foreground && !strcmp(window_class, "Notepad"))
             EnumChildWindows(foreground, notepad_edit, 0);
+        if (visible && (!strcmp(window_class, "Notepad") || !strcmp(window_class, "#32770") ||
+            !strcmp(window_class, "XP25.QuoolAI.TestFixture")) && GetTickCount()/100 % 6 == 0)
+            caption_position(foreground, window_class);
         previous_foreground = foreground;
         visible = visible && !strcmp(window_class, "#32770") &&
                   GetWindowTextA(foreground, title, sizeof title) && !strcmp(title, "Display Properties");
@@ -293,6 +317,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
     HWND window;
     (void)previous;
     (void)show;
+    if (!lstrcmpW(args,L"--frame-cases")) {
+        extern int quool_frame_cases(void);
+        return quool_frame_cases();
+    }
     if (!lstrcmpW(args, L"--off-desktop")) return off_desktop();
     if (!lstrcmpW(args, L"--watch")) {
         watch();
@@ -302,8 +330,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR args, int sho
         mock_server();
         return 0;
     }
-    if (!lstrcmpW(args, L"--mock-config")) {
-        mock_config();
+    if (!lstrcmpW(args, L"--mock-config") || !lstrcmpW(args,L"--live-config")) {
+        mock_config(!lstrcmpW(args,L"--live-config"));
         return 0;
     }
     password_fixture = !lstrcmpW(args, L"--credential");

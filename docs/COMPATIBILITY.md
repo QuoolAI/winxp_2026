@@ -6,6 +6,15 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## QuoolAI caption and TLS evidence, 2026-11-29
+
+| Run under `.work/` | Result |
+| --- | --- |
+| `cap-mp-06`, KVM MP | Existing Help in Display Properties, Notepad fourth button, second-click cancellation, focused-editor F1, credential-window exclusion, offline and fixture-generated articles passed. |
+| `model-kvm-08`, KVM UP | Real Qwen-generated Screen resolution article displayed over HTTPS, clean poweroff and image check. |
+| `cap-tcg-06`, TCG UP | Display Properties and adapter tests passed. Notepad click-to-arm timed out. |
+| `cap-protected-06`, KVM UP | Alternate desktop rejected. Full-screen observation did not start in this run. |
+
 ## QuoolAI engineering preview, 2026-11-29
 
 The preview runs in private NIC-free overlays of the frozen XP25 Aero and VGA

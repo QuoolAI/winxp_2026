@@ -179,6 +179,28 @@ static char *windows_image(char *image)
     return image + length - 2;
 }
 
+static QuaTopic dialog_topic(HWND window, const char *app);
+
+BOOL qua_stock_f1(HWND root)
+{
+    static const char *const names[] = {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe",
+        "control.exe", "rundll32.exe", "mmc.exe"};
+    char app[80], image[1024];
+    unsigned i;
+    if (!image_name(root, app, sizeof app, image, sizeof image) || !windows_image(image)) return FALSE;
+    for (i = 0; i < ARRAYSIZE(names); ++i) if (!strcmp(app, names[i])) {
+        char cls[48];
+        if (!GetClassNameA(root, cls, sizeof cls)) return FALSE;
+        if (!strcmp(app,"rundll32.exe") || !strcmp(app,"control.exe"))
+            return dialog_topic(root, app) != Q_GENERAL;
+        if (!strcmp(app,"explorer.exe"))
+            return !strcmp(cls,"ExploreWClass") || !strcmp(cls,"CabinetWClass");
+        return !strcmp(cls,"Notepad") || !strcmp(cls,"SciCalc") || !strcmp(cls,"MSPaintApp") ||
+               !strcmp(cls,"MMCMainFrame");
+    }
+    return FALSE;
+}
+
 static void read_version(char *path, QuaContext *context)
 {
     DWORD ignored, bytes = GetFileVersionInfoSizeA(path, &ignored);
@@ -258,6 +280,12 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
     if (!path) return TRUE;
     read_version(path, context);
     context->topic = dialog_topic(root, context->app);
+    /* Disk Policies from the stock disk property-page extension. Require the
+       two sibling policy radio buttons as well as the host and resource ID. */
+    if ((!strcmp(context->app, "mmc.exe") || !strcmp(context->app, "rundll32.exe")) &&
+        context->role == Q_CHECK && context->control == 5406 && !strcmp(context->window_class, "#32770") &&
+        GetDlgItem(GetParent(item), 5401) && GetDlgItem(GetParent(item), 5403))
+        context->topic = Q_DISK_CACHE;
     if (context->topic == Q_DISPLAY)
         context->topic = qua_display_topic((int)context->control, context->role);
     if (context->topic == Q_GENERAL && !strcmp(context->app, "explorer.exe")) {
@@ -266,4 +294,35 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
         if (!strcmp(context->window_class, "Shell_TrayWnd")) context->topic = Q_TASKBAR;
     }
     return TRUE;
+}
+
+BOOL qua_app_description(HWND root, DWORD help, QuoolAI_Description *doc)
+{
+    WCHAR image[1024], dev[MAX_PATH], path[MAX_PATH], drive[] = L"C:\\", key[192];
+    HANDLE proc;
+    HKEY k;
+    DWORD pid, n, bytes=sizeof *doc, type, drives=GetLogicalDrives();
+    unsigned i,len;
+    BOOL ok;
+    if (!help || !GetWindowThreadProcessId(root,&pid)) return FALSE;
+    proc=OpenProcess(PROCESS_QUERY_INFORMATION,FALSE,pid);
+    if (!proc) return FALSE;
+    n=GetProcessImageFileNameW(proc,image,ARRAYSIZE(image)); CloseHandle(proc);
+    if (!n || n>=ARRAYSIZE(image)) return FALSE;
+    for (i=0; i<26; ++i) {
+        drive[0]=(WCHAR)(L'A'+i); drive[2]=L'\\';
+        if (!(drives&(1UL<<i)) || GetDriveTypeW(drive)!=DRIVE_FIXED) continue;
+        drive[2]=0;
+        if (!QueryDosDeviceW(drive,dev,MAX_PATH)) continue;
+        len=lstrlenW(dev);
+        if (n<=len || _wcsnicmp(dev,image,len) || image[len]!=L'\\' || n-len+3>MAX_PATH) continue;
+        lstrcpyW(path,drive); lstrcatW(path,image+len);
+        if (!QuoolAI_TopicKey(path,help,key) || RegOpenKeyExW(HKEY_CURRENT_USER,key,0,KEY_QUERY_VALUE,&k)) return FALSE;
+        ok=!RegQueryValueExW(k,L"Article",NULL,&type,(BYTE *)doc,&bytes) && type==REG_BINARY &&
+            bytes==sizeof *doc && !doc->title[95] && !doc->description[599] && !doc->troubleshooting[399] &&
+            doc->title[0] && doc->description[0];
+        RegCloseKey(k);
+        return ok;
+    }
+    return FALSE;
 }

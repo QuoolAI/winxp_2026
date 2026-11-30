@@ -26,7 +26,7 @@ def icon(path):
     path.write_bytes(ai_build.dib_icon(images))
 
 
-def build(toolchain, guest_modules, output):
+def build(toolchain, guest_modules, output, tls=None):
     if not output.is_relative_to(ROOT / '.work'):
         raise ValueError('build output must be under .work/')
     output.mkdir(parents=True, exist_ok=False)
@@ -53,11 +53,20 @@ def build(toolchain, guest_modules, output):
          '--preprocessor-arg=-DRC_INVOKED', '-I', output, '-I', COMPONENT, '-i',
          COMPONENT / 'quoolai.rc', '-o', resource])
     targets = {
-        'QuoolAI.exe': ([COMPONENT / (name + '.c') for name in ('main', 'target', 'context', 'provider')] +
+        'QuoolAI.exe': ([COMPONENT / (name + '.c') for name in ('main', 'target', 'context', 'provider', 'caption')] +
                         [SHARED / (name + '.c') for name in ('xp25_base', 'xp25_json')],
-                        ['gdi32', 'shell32', 'comctl32', 'winhttp', 'psapi', 'version', 'advapi32'], [resource]),
-        'quool_probe.exe': ([ROOT / 'tests/guest/quool_probe.c'], ['psapi', 'advapi32', 'gdi32', 'shell32', 'ws2_32'], [])
+                        ['uxtheme', 'gdi32', 'shell32', 'comctl32', 'winhttp', 'psapi', 'version', 'advapi32'], [resource]),
+        'quool_probe.exe': ([ROOT / 'tests/guest/quool_probe.c', ROOT / 'tests/guest/quool_frames.c'], ['psapi', 'advapi32', 'gdi32', 'shell32', 'ws2_32'], [])
     }
+    if tls:
+        if not tls.is_relative_to(ROOT/'.work'):
+            raise ValueError('build TLS in a private .work copy')
+        (output/'QuoolAI-TLS-LICENSE.txt').write_bytes((tls/'LICENSE').read_bytes())
+        report['https'] = {'implementation': 'Mbed TLS', 'license_sha256': ai_build.digest(tls/'LICENSE')}
+        flags.extend(['-DQUOOL_MBEDTLS', '-I', str(tls/'include'), '-ffunction-sections', '-fdata-sections'])
+        targets['QuoolAI.exe'][0].extend([COMPONENT/'tls.c',COMPONENT/'http_response.c'])
+        targets['QuoolAI.exe'][1].extend(['mbedtls','mbedx509','mbedcrypto','ws2_32','advapi32','mingwex','mingw32'])
+        flags.extend(['-L', str(tls/'library'), '-Wl,--gc-sections'])
     try:
         for name, (sources, libraries, resources) in targets.items():
             binary = output / name
@@ -66,7 +75,7 @@ def build(toolchain, guest_modules, output):
                  '-Wl,--major-subsystem-version,5,--minor-subsystem-version,1',
                  '-Wl,--no-insert-timestamp,--disable-dynamicbase,--nxcompat', '-o', binary,
                  entry, *sources, *resources, *('-l' + lib for lib in libraries),
-                 '-luser32', '-lkernel32', '-lmsvcrt', '-lgcc'])
+                 '-luser32', '-lkernel32', '-lmsvcrt', '-lgcc', '-lkernel32'])
             report['targets'][name] = {'sha256': ai_build.digest(binary),
                                        'imports': ai_build.verify(objdump, binary, {})}
     finally:
@@ -77,5 +86,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('toolchain', 'guest-modules', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--tls', type=Path)
     args = parser.parse_args()
-    build(args.toolchain.resolve(), args.guest_modules.resolve(), args.output.resolve())
+    build(args.toolchain.resolve(), args.guest_modules.resolve(), args.output.resolve(),
+          args.tls.resolve() if args.tls else None)
