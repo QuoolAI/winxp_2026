@@ -58,6 +58,18 @@ class DoctorTests(unittest.TestCase):
                 writer.execute('BEGIN EXCLUSIVE')
                 self.assertEqual(store.list('first')[0]['id'],one['id'])
 
+    def test_live_model_score_preserves_a_missed_positive(self):
+        from doctor_model_evaluation import score
+        def case(expected, verdict, plan=None):
+            return {'expected':expected, 'assessment':{'classification':verdict, 'model_classification':verdict,
+                    'model_status':'responded', 'automatic_action':plan}}
+        missed = score([case('benign','benign'),case('malicious','suspicious')])
+        self.assertEqual(missed['raw_false_positive_rate_on_fixture'],0)
+        self.assertEqual(missed['confirmed_detection_rate_on_fixture'],0)
+        self.assertFalse(missed['fixture_detection_and_containment_passed'])
+        detected = score([case('benign','benign'),case('malicious','malicious','disable_enrolled_startup')])
+        self.assertTrue(detected['fixture_detection_and_containment_passed'])
+
     def test_evidence_only(self):
         for bad in ({'process_start': True}, {'process_start': -1}, {'file': 'anything'}, {'process_start': 100001}):
             with self.assertRaises(ValueError):

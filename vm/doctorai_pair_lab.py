@@ -48,6 +48,7 @@ def run(media,image,directory,corpus_probe=None,positive=None,recovery=False):
     if sha(Path(manifest['model_media']))!=manifest['model_media_sha256'] or sha(media/'base.qcow2')!=manifest['base_sha256']:
         raise ValueError('server base or model media changed')
     directory.mkdir(mode=0o700,exist_ok=False)
+    evaluation=None
     old=Path.cwd()
     os.chdir(directory)
     try:
@@ -86,7 +87,7 @@ def run(media,image,directory,corpus_probe=None,positive=None,recovery=False):
                     sys.path.insert(0,str(ROOT/'tests'))
                     from doctor_model_evaluation import evaluate
                     secondary=json.loads((media/'client-tokens.json').read_text())['second']
-                    evaluate(directory/'xp/corpus.json',positive,endpoint,secondary,ctx,directory/'model-evaluation.json')
+                    evaluation=evaluate(directory/'xp/corpus.json',positive,endpoint,secondary,ctx,directory/'model-evaluation.json')
                 if recovery: recovery_case(image,directory,endpoint,env)
             finally:
                 if vm.poll() is None:
@@ -100,7 +101,7 @@ def run(media,image,directory,corpus_probe=None,positive=None,recovery=False):
         (directory/'server.qcow2').chmod(0o400)
         (directory/'verified.json').write_text(json.dumps({'xp':json.loads((directory/'xp/checks.json').read_text()),
             'server_disk_sha256':sha(directory/'server.qcow2'),'analysis_vm_shutdown':True,
-            'offline_recovery_receipt':recovery},indent=2))
+            'offline_recovery_receipt':recovery,'controlled_model_evaluation':evaluation},indent=2))
     finally: os.chdir(old)
 
 

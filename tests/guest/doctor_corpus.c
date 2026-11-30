@@ -242,7 +242,11 @@ int WINAPI wWinMain(HINSTANCE module,HINSTANCE previous,LPWSTR args,int show)
     unsigned i;
     BOOL ok=TRUE;
     (void)module; (void)previous; (void)show;
-    if (!lstrcmpW(args,L"--trust-ui")) return trust_controls() ? 0 : 1;
+    if (!lstrcmpW(args,L"--trust-ui")) {
+        ok = doctor_trust_test() && trust_controls();
+        serial(ok ? "DOCTORAI_TRUST_IDENTITY_AND_UI=PASS\r\n" : "DOCTORAI_TRUST_IDENTITY_AND_UI=FAIL\r\n");
+        return ok ? 0 : 1;
+    }
     if (!lstrcmpW(args,L"--benchmark")) return benchmark() ? 0 : 1;
     if (!wcsncmp(args,L"--benign ",9) && args[9]>=L'0' && args[9]<L'0'+(int)ARRAYSIZE(cases) && !args[10]) {
         ok=workload(args[9]-L'0');

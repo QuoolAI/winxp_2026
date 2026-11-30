@@ -179,7 +179,7 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
             session.expect('DOCTORAI_SELFTEST=PASS',timeout=85)
             session.expect('DOCTORAI_POLICY_ROUNDTRIP=PASS',timeout=3)
             checks['process_registry_and_review_selftest'] = True
-            if trust:
+            if trust and not corpus:
                 session.expect('DOCTORAI_PROGRAM_TRUST=PASS',timeout=8)
                 checks['enroll_match_change_revoke_program_preference'] = True
             checks['selftest_observer_wait_ms'] = round((time.monotonic()-started)*1000)
@@ -201,7 +201,8 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
                 (output/'corpus.json').write_text(json.dumps(fixtures,indent=2)+'\n')
                 checks['controlled_unsigned_workloads']=len(fixtures)
                 if trust:
-                    session.expect('DOCTORAI_TRUST_UI=PASS',timeout=65)
+                    session.expect('DOCTORAI_TRUST_IDENTITY_AND_UI=PASS',timeout=65)
+                    checks['enroll_match_change_revoke_program_preference']=True
                     checks['program_preferences_dialog_add_and_remove']=True
             if performance:
                 match=session.expect(r'DOCTORAI_PERFORMANCE (\{[^\r\n]+\})',timeout=60)
