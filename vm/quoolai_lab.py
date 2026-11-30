@@ -78,17 +78,27 @@ class QuoolLab:
 
     def open_help(self):
         mark = len(self.serial())
+        marker = 'QUOOL_ARTICLE title=Windows interface help'
         for _ in range(3):
             self.ui.key('esc')
             self.ui.key('ctrl-esc', pause=2 * self.ui.scale)
             self.ui.key('h')
+            if 'QUOOL_TEST_START_MENU' in self.serial():
+                recent = len(self.serial())
+                try:
+                    shown = self.expect(marker+'|QUOOL_START_MENU_VISIBLE', recent, timeout=4)
+                    if shown[0] == 'QUOOL_START_MENU_VISIBLE' and marker not in self.serial()[mark:]:
+                        self.ui.key('ret')
+                except RuntimeError as error:
+                    if not str(error).startswith('missing '):
+                        raise
             try:
-                self.expect('QUOOL_ARTICLE title=Windows interface help', mark, timeout=12)
+                self.expect(marker, mark, timeout=18)
                 return
             except RuntimeError as error:
                 if not str(error).startswith('missing '):
                     raise
-        self.expect('QUOOL_ARTICLE title=Windows interface help', mark, timeout=1)
+        self.expect(marker, mark, timeout=1)
 
     def close_article(self):
         mark = len(self.serial())
@@ -270,7 +280,9 @@ class QuoolLab:
         self.checks['standard_credential_window_excluded'] = True
         self.ui.key('alt-f4')
         if 'QUOOL_TEST_THEME_KEYS' in self.serial():
-            self.prepare_test_child('ctrl-shift-f8','XP25_AERO_CLASSIC=0x00000000')
+            theme_start=len(self.serial())
+            self.ui.key('ctrl-shift-f8')
+            self.expect('XP25_AERO_CLASSIC=0x00000000|QUOOL_THEME_CLASSIC',theme_start,timeout=120)
         elif self.ui.probe('classic', 'XP25_AERO_CLASSIC') != '0x00000000':
             raise RuntimeError('cannot switch to Windows Classic')
         self.open_help()
@@ -278,7 +290,9 @@ class QuoolLab:
         self.close_article()
         args = f'apply {av.STYLE} Aero NormalSize'
         if 'QUOOL_TEST_THEME_KEYS' in self.serial():
-            self.prepare_test_child('ctrl-shift-f9','XP25_AERO_APPLY=0x00000000')
+            theme_start=len(self.serial())
+            self.ui.key('ctrl-shift-f9')
+            self.expect('XP25_AERO_APPLY=0x00000000|QUOOL_THEME_AERO',theme_start,timeout=120)
         elif self.ui.probe(args, 'XP25_AERO_APPLY') != '0x00000000':
             raise RuntimeError('cannot switch to XP25 Aero')
         self.open_help()

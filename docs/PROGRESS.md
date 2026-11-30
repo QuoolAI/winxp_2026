@@ -1,5 +1,9 @@
 # Development progress
 
+## QuoolAI release regression, 2026-11-30
+
+The installed QuoolAI executable passed the full normal desktop scenario on single-vCPU KVM, two-vCPU KVM and single-vCPU TCG. The observer also reads the selected Windows theme to confirm Classic and XP25 Aero. [Reproduction and coverage](quoolai.md)
+
 ## Supermium help, 2026-11-30
 
 In the installed Supermium browser, the keyboard shortcut now opens a browser-specific offline article for its custom-drawn region. The KVM guest ran the normal restricted-token XP25Browser launcher. [Evidence and release hash](quoolai.md)

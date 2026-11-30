@@ -1,5 +1,9 @@
 # Compatibility matrix
 
+## QuoolAI release regression, 2026-11-30
+
+The tested Explorer Help command, Display Properties, Notepad, legacy context button, fourth caption button, developer control and popup paths passed on UP KVM, MP KVM and TCG in revision 34. Each guest reached normal shutdown. The Supermium custom frame still uses keyboard selection. Coverage for arbitrary application-defined captions and help handlers remains open. [Test results](quoolai.md)
+
 ## Supermium help, 2026-11-30
 
 Supermium reached its browser-specific article through Ctrl+Alt+F1 in the UP KVM guest `browser-up-36`. The probe confirmed a responsive foreground browser target before selecting it. The custom caption and individual webpage controls remain unverified. [Native browser test](quoolai.md)

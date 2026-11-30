@@ -237,3 +237,21 @@ In `.work/browser-up-36`, the installed XP25Browser launcher opened Supermium un
 ```sh
 python3 vm/quoolai_lab.py --browser --image .work/public-up-34/disk.qcow2 --iso .work/probe-36.iso --output .work/repeat-supermium
 ```
+
+## Release regression, 2026-11-30
+
+The same installed QuoolAI.exe, SHA-256 `776155e7791b18cbf87e60a5280a28a79f1f038fc3889a7dbf1dcc5555284346`, passed the normal guest scenario in all three configurations. The guest observer waited for Explorer's Start menu, confirmed the Classic and XP25 Aero theme values and kept the original application's normal input active after cancellation. The probe and private mock model served only the test. The released program used its normal context, caption and provider code paths.
+
+| Guest | Run under `.work/` | Input QCOW2 SHA-256 | Time observed from selection through the offline popup |
+| --- | --- | --- | ---: |
+| KVM UP | accept-up-38 | `40f0a662748d5af25b9e097bfe55605948de6fa090ac7571b1d958cc8bb734c2` | 5,859 ms |
+| KVM MP | accept-mp-38 | `2443f380a2b6089b80851dedb3046402e2606fd8adf6c9e70e3717d695790255` | 4,860 ms |
+| TCG UP | accept-tcg-38 | same as KVM UP | 5,459 ms |
+
+Each run recorded the stock question-mark path, the ordinary caption and second-click cancellation, Screen resolution offline, F1, a registered control, generated and cached answers, click suppression, the credential-window exclusion, both theme checks and guest shutdown. The selection intervals include host input injection and polling. Each directory contains the exact launch arguments, screenshots, checks, guest-origin shutdown event and a QCOW2 structural check. Earlier attempts in `release-up-35`, `release-mp-35`, `release-tcg-35` and `release-up-37` retained their original results. The paid OpenAI endpoint and the Ollama runtime still require authenticated or configured end-to-end tests. Private TLS local inference is recorded separately in `model-kvm-08`.
+
+```sh
+python3 vm/quoolai_lab.py --image .work/public-up-34/disk.qcow2 --iso .work/probe-38.iso --output .work/repeat-quool-release-up
+python3 vm/quoolai_lab.py --cpus 2 --image .work/public-mp-34/disk.qcow2 --iso .work/probe-38.iso --output .work/repeat-quool-release-mp
+python3 vm/quoolai_lab.py --accel tcg --image .work/public-up-34/disk.qcow2 --iso .work/probe-38.iso --output .work/repeat-quool-release-tcg
+```

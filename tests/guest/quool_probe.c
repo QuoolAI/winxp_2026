@@ -236,6 +236,28 @@ static void prepare_child(unsigned id)
     }
 }
 
+static void report_theme(unsigned requested)
+{
+    HKEY key;
+    WCHAR active[8] = {0}, style[MAX_PATH] = {0}, expanded[MAX_PATH], win[MAX_PATH];
+    DWORD type, n = sizeof active;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager",
+            0,KEY_QUERY_VALUE,&key)) return;
+    if (!RegQueryValueExW(key,L"ThemeActive",NULL,&type,(BYTE *)active,&n) && n >= 2*sizeof(WCHAR) &&
+        n <= sizeof active && !active[n/sizeof(WCHAR)-1]) {
+        if (requested==9 && !lstrcmpW(active,L"0")) emit("QUOOL_THEME_CLASSIC\r\n");
+        n=sizeof style;
+        if (requested==10 && !lstrcmpW(active,L"1") &&
+            !RegQueryValueExW(key,L"DllName",NULL,&type,(BYTE *)style,&n) && n>=sizeof(WCHAR) &&
+            n<=sizeof style && !style[n/sizeof(WCHAR)-1] && GetWindowsDirectoryW(win,MAX_PATH) && lstrlenW(win)<MAX_PATH-55) {
+            DWORD size=ExpandEnvironmentStringsW(style,expanded,MAX_PATH);
+            lstrcatW(win,L"\\Resources\\Themes\\XP25Aero\\XP25Aero.msstyles");
+            if (size && size<=MAX_PATH && !lstrcmpiW(win,expanded)) emit("QUOOL_THEME_AERO\r\n");
+        }
+    }
+    RegCloseKey(key);
+}
+
 static void watch(BOOL lock_test, BOOL controls_test)
 {
     HWND window, foreground;
@@ -247,7 +269,8 @@ static void watch(BOOL lock_test, BOOL controls_test)
     DWORD last_display = 0, last_listener = 0, last_notepad = 0;
     DWORD last_lock = 0, last_file = 0;
     DWORD last_menu=0,last_browser=0,last_wizard=0,last_fixture=0;
-    unsigned requests = 0;
+    unsigned requests = 0, requested_theme = 0;
+    DWORD last_shell = 0;
     HANDLE received = NULL;
     RECT rect, previous_rect;
     HWND previous_foreground = NULL, selected = NULL;
@@ -269,6 +292,7 @@ static void watch(BOOL lock_test, BOOL controls_test)
     emit("QUOOL_TEST_LAUNCH_KEYS\r\n");
     emit("QUOOL_TEST_ACTIVE_TARGETS\r\n");
     emit("QUOOL_TEST_THEME_KEYS\r\n");
+    emit("QUOOL_TEST_START_MENU\r\n");
     emit("QUOOL_WATCH_READY\r\n");
     for (;;) {
         MSG msg;
@@ -278,7 +302,10 @@ static void watch(BOOL lock_test, BOOL controls_test)
                 if (popup && GetDlgItem(popup,200) && GetDlgItem(popup,207) && IsWindowVisible(popup))
                     PostMessageW(popup,WM_CLOSE,0,0);
                 else emit("QUOOL_TEST_POPUP_CLOSED\r\n");
-            } else prepare_child((unsigned)msg.wParam);
+            } else {
+                if (msg.wParam==9 || msg.wParam==10) requested_theme=(unsigned)msg.wParam;
+                prepare_child((unsigned)msg.wParam);
+            }
         }
         HWND broker = FindWindowExW(HWND_MESSAGE, NULL, L"XP25.QuoolAI.Broker.1", NULL);
         HWND selection = broker ? (HWND)GetPropW(broker, L"XP25.QuoolAI.Selection") : NULL;
@@ -337,6 +364,12 @@ static void watch(BOOL lock_test, BOOL controls_test)
             }
         } else if (highlighted) emit("QUOOL_HIGHLIGHT_HIDDEN\r\n");
         highlighted = visible;
+        if (GetTickCount()-last_shell>650) {
+            HWND menu=FindWindowW(L"DV2ControlHost",NULL);
+            if (menu && IsWindowVisible(menu)) emit("QUOOL_START_MENU_VISIBLE\r\n");
+            if (requested_theme) report_theme(requested_theme);
+            last_shell=GetTickCount();
+        }
         foreground = GetForegroundWindow();
         visible = foreground && GetClassNameA(foreground, window_class, sizeof window_class);
         if (visible && !strcmp(window_class,"#32770") && GetTickCount()-last_wizard>1500 &&
