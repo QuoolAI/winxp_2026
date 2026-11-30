@@ -72,7 +72,11 @@ static const QuaArticle articles[] = {
      "Check the file type filter and encoding if a document is missing or its characters look incorrect."},
     {"Word Wrap", "Word Wrap displays long lines on multiple screen lines in Notepad.",
      "Wrapping changes how the text fits the window. It preserves the line breaks in the saved file.",
-     "Use the Format menu to turn Word Wrap off when you need to view long lines horizontally."}
+     "Use the Format menu to turn Word Wrap off when you need to view long lines horizontally."},
+    {"Supermium browser window",
+     "Supermium displays web pages in XP25. This part of its window uses browser-drawn controls. Windows may expose a whole page region as one item. QuoolAI uses the window type for this article and leaves the page contents private.",
+     "Use the address bar to open a site or switch between open pages with the tabs. The XP25 browser shortcut starts Supermium with a reduced Windows token.",
+     "If pages fail to load, check the XP25 network connection and browser gateway. QuoolAI's offline help remains available while the browser is disconnected."}
 };
 
 const QuaArticle *qua_article(QuaTopic topic)

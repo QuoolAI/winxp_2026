@@ -1,5 +1,9 @@
 # Compatibility matrix
 
+## Supermium help, 2026-11-30
+
+Supermium reached its browser-specific article through Ctrl+Alt+F1 in the UP KVM guest `browser-up-36`. The probe confirmed a responsive foreground browser target before selecting it. The custom caption and individual webpage controls remain unverified. [Native browser test](quoolai.md)
+
 ## Standard controls and broker lifetime, 2026-11-30
 
 Revision 29 passed the control-selection suite in the TCG guest `controls-tcg-32` with a verified guest shutdown. `performance-up-29` reached the native timing and single-broker checks before its shutdown failed. Full normal-scenario retries `normal-up-31` and `normal-mp-31` stopped before their assertions when the fixture listener readiness marker was missing. [Release hashes and results](quoolai.md)

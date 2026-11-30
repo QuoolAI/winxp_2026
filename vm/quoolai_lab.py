@@ -115,8 +115,8 @@ class QuoolLab:
                     raise
         self.expect('QUOOL_ARTICLE_HIDDEN', mark, timeout=1)
 
-    def target_outline(self, coord, since, max_height=None):
-        deadline = time.monotonic() + 15 * self.ui.scale
+    def target_outline(self, coord, since, max_height=None, timeout=15):
+        deadline = time.monotonic() + timeout * self.ui.scale
         while time.monotonic() < deadline:
             for match in re.finditer(r'QUOOL_HIGHLIGHT x=(-?\d+) y=(-?\d+) width=(\d+) height=(\d+)', self.serial()[since:]):
                 x, y, w, h = map(int, match.groups())
@@ -170,15 +170,17 @@ class QuoolLab:
             raise RuntimeError('cached article made an extra network request')
         self.checks['chat_completions_and_cache'] = True
         self.close_article()
-        self.ui.key('alt-f4')
+        if 'QUOOL_TEST_ACTIVE_TARGETS' not in self.serial():
+            self.ui.key('alt-f4')
         mark = len(self.serial())
-        self.launch_test_app('ctrl-alt-f3',r'D:\quool_probe.exe','QUOOL_FIXTURE_READY')
-        button = self.coords('QUOOL_FIXTURE_BUTTON', mark)
-        help_button = self.coords('QUOOL_FIXTURE_HELP', mark)
         if 'QUOOL_TEST_ACTIVE_TARGETS' in self.serial():
-            self.prepare_test_child('ctrl-alt-f3','QUOOL_BUTTON_ACTIVE')
+            self.launch_test_app('ctrl-alt-f3',r'D:\quool_probe.exe','QUOOL_BUTTON_ACTIVE')
             button=self.coords('QUOOL_BUTTON_ACTIVE',mark)
-            help_button=self.coords('QUOOL_CAPTION XP25.QuoolAI.TestFixture',len(self.serial()))
+            help_button=self.coords('QUOOL_CAPTION XP25.QuoolAI.TestFixture',mark)
+        else:
+            self.launch_test_app('ctrl-alt-f3',r'D:\quool_probe.exe','QUOOL_FIXTURE_READY')
+            button = self.coords('QUOOL_FIXTURE_BUTTON', mark)
+            help_button = self.coords('QUOOL_FIXTURE_HELP', mark)
         self.shot('05-existing-caption-button')
         mark = len(self.serial())
         self.click(*help_button)
@@ -212,7 +214,8 @@ class QuoolLab:
         self.click(*button)
         self.expect('QUOOL_FIXTURE_ACTIVATED', mark)
         self.checks['escape_and_normal_click_after_cancellation'] = True
-        self.ui.key('alt-f4')
+        if 'QUOOL_TEST_ACTIVE_TARGETS' not in self.serial():
+            self.ui.key('alt-f4')
         mark = len(self.serial())
         self.launch_test_app('ctrl-alt-f8','notepad.exe','QUOOL_NOTEPAD_EDIT')
         self.shot('06-notepad')
@@ -240,19 +243,22 @@ class QuoolLab:
         self.expect('QUOOL_ARTICLE title=Text field', mark)
         self.checks['stock_notepad_f1'] = True
         self.close_article()
-        self.ui.key('alt-f4')
+        if 'QUOOL_TEST_ACTIVE_TARGETS' not in self.serial():
+            self.ui.key('alt-f4')
         mark = len(self.serial())
         self.launch_test_app('ctrl-alt-f4',r'C:\xp25\quool_lab_probe.exe --registered','QUOOL_REGISTERED_CONTROL_SENT')
         self.expect(r'QUOOL_ARTICLE title=Fixture validation \| source=Application-provided documentation',mark)
         self.checks['developer_control_article']=True
         self.close_article()
-        self.ui.key('alt-f4')
+        if 'QUOOL_TEST_ACTIVE_TARGETS' not in self.serial():
+            self.ui.key('alt-f4')
         mark=len(self.serial())
-        self.launch_test_app('ctrl-alt-f5',r'D:\quool_probe.exe --credential','QUOOL_FIXTURE_READY')
-        button = self.coords('QUOOL_FIXTURE_BUTTON', mark)
         if 'QUOOL_TEST_ACTIVE_TARGETS' in self.serial():
-            self.prepare_test_child('ctrl-alt-f5','QUOOL_CREDENTIAL_ACTIVE')
+            self.launch_test_app('ctrl-alt-f5',r'D:\quool_probe.exe --credential','QUOOL_CREDENTIAL_ACTIVE')
             button=self.coords('QUOOL_CREDENTIAL_ACTIVE',mark)
+        else:
+            self.launch_test_app('ctrl-alt-f5',r'D:\quool_probe.exe --credential','QUOOL_FIXTURE_READY')
+            button = self.coords('QUOOL_FIXTURE_BUTTON', mark)
         mark = len(self.serial())
         self.ui.key('ctrl-alt-f1')
         self.move(*button)
@@ -263,13 +269,17 @@ class QuoolLab:
             raise RuntimeError('selection armed on a window with a password edit')
         self.checks['standard_credential_window_excluded'] = True
         self.ui.key('alt-f4')
-        if self.ui.probe('classic', 'XP25_AERO_CLASSIC') != '0x00000000':
+        if 'QUOOL_TEST_THEME_KEYS' in self.serial():
+            self.prepare_test_child('ctrl-shift-f8','XP25_AERO_CLASSIC=0x00000000')
+        elif self.ui.probe('classic', 'XP25_AERO_CLASSIC') != '0x00000000':
             raise RuntimeError('cannot switch to Windows Classic')
         self.open_help()
         self.shot('07-classic-help')
         self.close_article()
         args = f'apply {av.STYLE} Aero NormalSize'
-        if self.ui.probe(args, 'XP25_AERO_APPLY') != '0x00000000':
+        if 'QUOOL_TEST_THEME_KEYS' in self.serial():
+            self.prepare_test_child('ctrl-shift-f9','XP25_AERO_APPLY=0x00000000')
+        elif self.ui.probe(args, 'XP25_AERO_APPLY') != '0x00000000':
             raise RuntimeError('cannot switch to XP25 Aero')
         self.open_help()
         self.shot('08-aero-help')
@@ -318,9 +328,13 @@ class QuoolLab:
 
     def launch_test_app(self,key,command,marker):
         if 'QUOOL_TEST_LAUNCH_KEYS' in self.serial():
-            self.prepare_test_child(key,marker)
-        else:
-            self.command(command,marker)
+            try:
+                self.prepare_test_child(key,marker)
+                return
+            except RuntimeError as error:
+                if not str(error).startswith('missing '):
+                    raise
+        self.command(command,marker)
 
     def lock_session(self):
         from winlogon_screensaver_probe import dialog_present
@@ -408,17 +422,21 @@ class QuoolLab:
         self.shot('initial-desktop')
         mark=len(self.serial())
         self.ui.key('ctrl-alt-f11')
-        match=self.expect(r'QUOOL_SUPERMIUM_FRAME x=(\d+) y=(\d+)',mark,timeout=120)
+        match=self.expect(r'QUOOL_BROWSER_TARGET x=(\d+) y=(\d+)',mark,timeout=120)
         point=int(match[1]),int(match[2])
+        # Wait for another responsive sample at the same point after startup.
+        self.expect('QUOOL_BROWSER_TARGET',len(self.serial()),timeout=80)
         self.shot('supermium-frame')
         self.checks['supermium_caption_observed']='QUOOL_CAPTION Supermium' in self.serial()[mark:]
         mark=len(self.serial())
         self.ui.key('ctrl-alt-f1')
         self.expect('QUOOL_SELECTION_ARMED',mark)
         self.move(*point)
-        self.target_outline(point,mark)
+        self.target_outline(point,mark,timeout=45)
         self.click(*point)
         result=self.expect(r'QUOOL_ARTICLE title=([^|\r\n]+) \| source=',mark)
+        if result[1].strip() != 'Supermium browser window':
+            raise RuntimeError('the observed browser region did not resolve to its installed XP25 article')
         self.checks['supermium_keyboard_article']=result[1].strip()
         self.shot('supermium-context')
         self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')

@@ -227,3 +227,13 @@ python3 vm/quoolai_lab.py --controls --accel tcg --image .work/public-up-29/disk
 ```
 
 The normal desktop scenario on revision 29 also passed in the software-emulated guest `normal-tcg-31`, including the extra caption button, the existing button, F1, cancellation, offline lookup, generation and cache, registered control article, credential exclusion and clean shutdown. Under KVM UP, `browser-up-33` launched the installed Supermium through its standard XP25Browser restricted-token launcher in a NIC-free guest. Ctrl+Alt+F1 selected a browser region and opened the generic offline article. The observer saw no extra caption button on that custom frame. The browser page and address were excluded from the metadata.
+
+## Installed Supermium, 2026-11-30
+
+Revision 34 resolves a browser-drawn region in the installed Supermium window to its own offline article. The resolver checks the executable under Windows' Program Files location and the Chromium frame class. It sends only the built-in article and control type to an enabled provider. It reads neither the page text nor the address bar.
+
+In `.work/browser-up-36`, the installed XP25Browser launcher opened Supermium under its normal restrictions. The observer verified a responsive window at the screen point. The user shortcut armed selection, the popup identified **Supermium browser window**, and the guest shut down normally. The custom frame offered keyboard coverage. Its extra caption button was unverified. An earlier retry in `browser-up-34` armed selection while the browser was starting but failed to acquire the outline. The revised test waits for a responsive target. The KVM guest had no NIC. The QuoolAI.exe SHA-256 is `776155e7791b18cbf87e60a5280a28a79f1f038fc3889a7dbf1dcc5555284346`.
+
+```sh
+python3 vm/quoolai_lab.py --browser --image .work/public-up-34/disk.qcow2 --iso .work/probe-36.iso --output .work/repeat-supermium
+```

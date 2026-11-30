@@ -40,6 +40,9 @@ int main(void)
         assert(!strstr(prompt, context.app) && !strstr(prompt, context.window_class) &&
                !strstr(prompt, context.control_class));
     }
+    context.topic = Q_SUPERMIUM;
+    assert(qua_prompt(&context, 0, prompt, sizeof prompt));
+    assert(strstr(prompt, "Supermium browser window") && !strstr(prompt, context.app));
     assert(!qua_prompt(&context, 5, prompt, sizeof prompt));
     assert(!qua_prompt(&context, 0, prompt, 1));
     assert(qua_article(Q_TOPIC_COUNT) == qua_article(Q_GENERAL));

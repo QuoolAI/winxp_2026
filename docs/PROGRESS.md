@@ -1,5 +1,9 @@
 # Development progress
 
+## Supermium help, 2026-11-30
+
+In the installed Supermium browser, the keyboard shortcut now opens a browser-specific offline article for its custom-drawn region. The KVM guest ran the normal restricted-token XP25Browser launcher. [Evidence and release hash](quoolai.md)
+
 ## Standard controls and broker lifetime, 2026-11-30
 
 The software-emulated XP guest identified the common Open dialog fields, the native Notepad Open command and a fixed-height list row without activating the selection. The revised native application serializes concurrent resident starts. Three matched Luna runs measured window creation, non-client painting and hit testing. [Commands and measurements](quoolai.md)

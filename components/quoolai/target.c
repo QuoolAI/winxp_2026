@@ -3,6 +3,7 @@
 #include <dlgs.h>
 #include <limits.h>
 #include <psapi.h>
+#include <shlobj.h>
 #include <string.h>
 #include <winver.h>
 
@@ -329,12 +330,10 @@ static BOOL local_executable(HWND root, WCHAR path[MAX_PATH])
     return FALSE;
 }
 
-static void file_identity(HWND root, unsigned long values[5])
+static void file_identity(const WCHAR *path, unsigned long values[5])
 {
-    WCHAR path[MAX_PATH];
     BY_HANDLE_FILE_INFORMATION info;
     HANDLE h;
-    if (!local_executable(root,path)) return;
     h=CreateFileW(path,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,
                   OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     if (h==INVALID_HANDLE_VALUE) return;
@@ -348,6 +347,16 @@ static void file_identity(HWND root, unsigned long values[5])
     CloseHandle(h);
 }
 
+static BOOL installed_supermium(const WCHAR *path)
+{
+    static const WCHAR relative[] = L"\\Supermium\\chrome.exe";
+    WCHAR expected[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_PROGRAM_FILES, NULL, SHGFP_TYPE_CURRENT, expected)) ||
+        lstrlenW(expected) + ARRAYSIZE(relative) > MAX_PATH) return FALSE;
+    lstrcatW(expected, relative);
+    return !lstrcmpiW(path, expected);
+}
+
 BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
 {
     OSVERSIONINFOW os;
@@ -357,6 +366,7 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
     DWORD menu_help;
     BOOL menu=FALSE;
     char image[1024], *path;
+    WCHAR local_path[MAX_PATH];
     ZeroMemory(context, sizeof *context);
     if (!item || !qua_target_allowed(root) || GetForegroundWindow() != root ||
         GetAncestor(item, GA_ROOT) != root ||
@@ -405,7 +415,14 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
     ZeroMemory(&os, sizeof os);
     os.dwOSVersionInfoSize = sizeof os;
     if (GetVersionExW(&os)) context->windows_build = os.dwBuildNumber;
-    file_identity(root,context->file_identity);
+    if (local_executable(root, local_path)) {
+        file_identity(local_path, context->file_identity);
+        if (context->topic == Q_GENERAL &&
+            (context->role == Q_UNKNOWN || context->role == Q_WINDOW) &&
+            !strcmp(context->app, "chrome.exe") && !strncmp(context->window_class, "Chrome_WidgetWin_", 16) &&
+            installed_supermium(local_path))
+            context->topic = Q_SUPERMIUM;
+    }
     path = windows_image(image);
     if (!path) return TRUE;
     read_version(path, context);

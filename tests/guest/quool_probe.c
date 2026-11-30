@@ -172,19 +172,38 @@ static BOOL CALLBACK activate_probe_child(HWND w, LPARAM process)
     return TRUE;
 }
 
+static BOOL CALLBACK minimize_fixture(HWND w, LPARAM process)
+{
+    WCHAR name[48];
+    DWORD pid;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == (DWORD)process && GetClassNameW(w, name, ARRAYSIZE(name)) &&
+        !lstrcmpW(name, L"XP25.QuoolAI.TestFixture")) ShowWindow(w, SW_MINIMIZE);
+    return TRUE;
+}
+
 static void prepare_child(unsigned id)
 {
-    static PROCESS_INFORMATION children[9];
+    static PROCESS_INFORMATION children[11];
     static const WCHAR *const programs[]={NULL,L"notepad.exe",L"C:\\xp25\\quool_lab_probe.exe",NULL,
-        L"control.exe",L"D:\\quool_probe.exe",L"C:\\xp25\\quool_lab_probe.exe",L"D:\\quool_probe.exe",
-        L"C:\\Program Files\\XP25Browser\\XP25Browser.exe"};
-    static const WCHAR *const arguments[]={NULL,L"",L" --list-items",NULL,L" desk.cpl,,4",L"",L" --registered",L" --credential",
-        L""};
+        L"control.exe",L"C:\\xp25\\quool_lab_probe.exe",L"C:\\xp25\\quool_lab_probe.exe",L"C:\\xp25\\quool_lab_probe.exe",
+        L"C:\\Program Files\\XP25Browser\\XP25Browser.exe",L"D:\\aero_probe.exe",L"D:\\aero_probe.exe"};
+    static const WCHAR *const arguments[]={NULL,L"",L" --list-items",NULL,L" desk.cpl,,4",L"",L" --registered",L" --credential", L"", L" classic",
+        L" apply C:\\WINDOWS\\Resources\\Themes\\XP25Aero\\XP25Aero.msstyles Aero NormalSize"};
     PROCESS_INFORMATION *child;
     STARTUPINFOW startup;
     WCHAR path[MAX_PATH], args[MAX_PATH+32];
     HWND existing;
+    unsigned i;
+    char diagnostic[96];
     if (id>=ARRAYSIZE(programs) || !programs[id]) return;
+    wsprintfA(diagnostic,"QUOOL_LAB_LAUNCH id=%u\r\n",id);
+    emit(diagnostic);
+    for (i = 0; i < ARRAYSIZE(children); ++i) {
+        if (i != id && (i == 2 || (i >= 5 && i <= 7)) && children[i].hProcess &&
+            WaitForSingleObject(children[i].hProcess, 0) == WAIT_TIMEOUT)
+            EnumWindows(minimize_fixture, (LPARAM)children[i].dwProcessId);
+    }
     child=children+id;
     if (id==4 && (existing=FindWindowW(L"#32770",L"Display Properties"))!=NULL) {
         ShowWindow(existing,SW_RESTORE); SetForegroundWindow(existing); return;
@@ -211,6 +230,9 @@ static void prepare_child(unsigned id)
         WaitForInputIdle(child->hProcess,5000);
         EnumWindows(activate_probe_child,(LPARAM)child->dwProcessId);
         CloseHandle(child->hThread);
+    } else {
+        wsprintfA(diagnostic,"QUOOL_LAB_LAUNCH_FAILED id=%u error=%lu\r\n",id,GetLastError());
+        emit(diagnostic);
     }
 }
 
@@ -222,7 +244,7 @@ static void watch(BOOL lock_test, BOOL controls_test)
     PROCESS_MEMORY_COUNTERS memory;
     DWORD pid, handles;
     BOOL shown = FALSE, highlighted = FALSE, visible;
-    DWORD last_display = 0, last_listener = 0;
+    DWORD last_display = 0, last_listener = 0, last_notepad = 0;
     DWORD last_lock = 0, last_file = 0;
     DWORD last_menu=0,last_browser=0,last_wizard=0,last_fixture=0;
     unsigned requests = 0;
@@ -239,11 +261,14 @@ static void watch(BOOL lock_test, BOOL controls_test)
             !RegisterHotKey(NULL,5,MOD_CONTROL|MOD_ALT,VK_F3) ||
             !RegisterHotKey(NULL,6,MOD_CONTROL|MOD_ALT,VK_F4) ||
             !RegisterHotKey(NULL,7,MOD_CONTROL|MOD_ALT,VK_F5) ||
-            !RegisterHotKey(NULL,8,MOD_CONTROL|MOD_ALT,VK_F11)) return;
+            !RegisterHotKey(NULL,8,MOD_CONTROL|MOD_ALT,VK_F11) ||
+            !RegisterHotKey(NULL,9,MOD_CONTROL|MOD_SHIFT,VK_F8) ||
+            !RegisterHotKey(NULL,10,MOD_CONTROL|MOD_SHIFT,VK_F9)) return;
     }
     SetRectEmpty(&previous_rect);
     emit("QUOOL_TEST_LAUNCH_KEYS\r\n");
     emit("QUOOL_TEST_ACTIVE_TARGETS\r\n");
+    emit("QUOOL_TEST_THEME_KEYS\r\n");
     emit("QUOOL_WATCH_READY\r\n");
     for (;;) {
         MSG msg;
@@ -339,6 +364,21 @@ static void watch(BOOL lock_test, BOOL controls_test)
                 static const WCHAR suffix[]=L"\\Supermium\\chrome.exe";
                 n=GetProcessImageFileNameW(process,image,ARRAYSIZE(image));
                 if (n>=ARRAYSIZE(suffix)-1 && n<ARRAYSIZE(image) && !_wcsicmp(image+n-(ARRAYSIZE(suffix)-1),suffix)) {
+                    RECT client;
+                    POINT center;
+                    HWND under;
+                    DWORD_PTR reply;
+                    if (GetClientRect(foreground, &client)) {
+                        center.x = (client.left + client.right) / 2;
+                        center.y = (client.top + client.bottom) / 2;
+                        ClientToScreen(foreground, &center);
+                        under = WindowFromPoint(center);
+                        if (under && GetAncestor(under, GA_ROOT) == foreground &&
+                            SendMessageTimeoutW(under, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 150, &reply)) {
+                            wsprintfA(line, "QUOOL_BROWSER_TARGET x=%d y=%d\r\n", center.x, center.y);
+                            emit(line);
+                        }
+                    }
                     report_position(foreground,"QUOOL_SUPERMIUM_FRAME");
                     caption_position(foreground,"Supermium");
                 }
@@ -353,9 +393,11 @@ static void watch(BOOL lock_test, BOOL controls_test)
             report_position(GetDlgItem(foreground,cmb1),"QUOOL_OPEN_FILETYPE");
             last_file=GetTickCount();
         }
-        if (visible && !strcmp(window_class, "Notepad") && (previous_foreground != foreground ||
-            ((lock_test || controls_test) && GetTickCount()/200%5==0)))
+        if (visible && !strcmp(window_class, "Notepad") &&
+            (previous_foreground != foreground || GetTickCount() - last_notepad >= 900)) {
             EnumChildWindows(foreground, notepad_edit, 0);
+            last_notepad = GetTickCount();
+        }
         if (controls_test && visible && !strcmp(window_class,"Notepad") && GetTickCount()-last_menu>=500) {
             GUITHREADINFO g;
             HMENU menu=GetSubMenu(GetMenu(foreground),0);
