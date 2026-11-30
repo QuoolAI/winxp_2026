@@ -6,6 +6,14 @@ authentication, Explorer/Luna, file/application checks and normal shutdown.
 stability evidence exists; it is not a prediction of compatibility. Guest runtime
 and hardware support must cite an image hash, exact version, environment and logs.
 
+## DoctorAI protection and recovery, 2026-11-30
+
+| Evidence directory under `.work/doctorai/` | Result |
+| --- | --- |
+| `containment-06`, UP KVM | Native enrollment, positive policy fixture, matching receipt, actual registry containment, exact Undo, recorded outcome, Health and Updates panel and shutdown passed. |
+| `matrix-mp-06`, `matrix-tcg-06` | Native policy/review exercises, live Security Center panel, DoctorAI Control Panel entry and guest shutdown passed. |
+| `recovery-07` | Offline known-good recovery readback passed on a deliberately damaged agent in a disposable child. The previous image retained the exact damaged bytes. |
+
 ## Dedicated model and reversible startup policy, 2026-11-29
 
 | Environment and run under `.work/doctorai/` | Observation |

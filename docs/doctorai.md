@@ -179,3 +179,18 @@ python3 vm/doctorai_pair_lab.py --help
 ```
 
 Candidate overlays `center-up-05` and `center-mp-05` have SHA-256 `3f169451b211d937de408ceb5c93f89a88b4df1ddbbb641262126790d70ced97` and `a55aede7e1eee977b0b7efe29b26a656fbdca28a38cd0c546bf02b8b910dbcd7`. Both contain DoctorAI.exe `79f9910af505cd2d678fb80297c5769cf194c00f154b68afb4bad283df017b6e`. Restore uses the preserved baseline and local rollback. A population-level false-positive rate, broad self-healing and long-running performance are still unverified.
+
+## Control verification and offline repair, 2026-11-30
+
+The private UP package `.work/doctorai/center-up-06/disk.qcow2` has SHA-256 `5eb004277b70436b8ce7cf854d7f8758d71cb0af80dba3b805e57c98bebb3f0a`. The three CPU/accelerator variants exercised the native health panel. The UP containment test used the real monitor and dialogs, the agent's private COM2 link, the analysis service and a deterministic verdict fixture. Its incident history shows a recorded local containment. The original Notepad value returned after Undo. This test does not measure a model's judgement.
+
+```sh
+python3 tests/doctor_fixture_model.py --port 18379
+# In another shell
+python3 vm/doctorai_lab.py --image .work/doctorai/center-up-06/disk.qcow2 --output .work/doctorai/repeat-containment --relay --model-port 18379 --policy-probe .work/doctorai/center-06/doctor_policy_probe.exe
+python3 tests/test_doctor_recovery.py --reference .work/doctorai/center-up-06/disk.qcow2 --output .work/doctorai/repeat-recovery
+```
+
+For an operator-authorized offline repair, `build/doctorai_recovery.py` requires a frozen reference with its build manifest, a frozen descendant and its expected SHA-256. It restores selected fixed components into a fresh child and verifies every readback. Choosing the previous disk reverses the repair. The repair report links old and restored hashes and can include an incident ID. The reference and damaged image remain available to investigate or compare later. A protected component's hash establishes a byte difference only.
+
+The optional audit reader recognizes two additional observations. Event 560 must describe a Process object, with both the thread-creation and memory-write right identifiers in insertion string 15. Failed 577/578 operations are counted separately. No process-open or memory-write operation is performed by the test. Audit policy and log permissions determine visibility, and a rights request alone cannot prove injection. Source templates are `base/seaudit/msaudite/msaudite.mc` and `base/seaudit/msobjs/msobjs.mc` under the NT reference tree. [Microsoft's legacy event ID mapping](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor)

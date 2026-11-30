@@ -1,5 +1,9 @@
 # Development progress
 
+## Verified containment and recovery, 2026-11-30
+
+In `.work/doctorai/containment-06` the native UI enrolled an inert Notepad Run entry, the entry reappeared, and the server received the repeated observation. A deterministic policy verdict caused native containment. The server recorded the result, Undo restored the original bytes and the guest shut down. The live-model server has separate evidence. The native Security Center panel and local policy exercise also passed under KVM MP and TCG. Offline recovery in a new child restored a damaged engineering copy of DoctorAI.exe and preserved the prior disk. See [DoctorAI](doctorai.md).
+
 ## DoctorAI analyst and startup protection, 2026-11-29
 
 A dedicated KVM analyst booted with a local Qwen model, evaluated an XP observation, enforced owner isolation and powered off. The native agent now samples driver, module, working set and IPv4 TCP changes. A user can enroll a single disabled startup entry for reversible containment. Native policy exercises passed in XP on KVM MP and TCG. [DoctorAI](doctorai.md) records the image inputs and verification boundaries.

@@ -10,6 +10,7 @@
 #include "review.h"
 #include "startup_policy.h"
 #include "sensors.h"
+#include "audit.h"
 
 #define MAX_PROCESSES 2048
 #define WIN_SAMPLE_MS 2000
@@ -24,11 +25,12 @@ static const char *const signal_names[] = {
     "process_start", "process_exit", "run_key_change", "protected_metadata_change",
     "audit_log_gap", "audit_log_cleared", "audit_policy_changed", "audit_service_install_attempt",
     "audit_privileged_operation", "audit_user_right_assigned",
-    "tcp_established", "driver_appeared", "module_appeared", "working_set_growth"
+    "tcp_established", "driver_appeared", "module_appeared", "working_set_growth",
+    "process_write_thread_rights", "denied_privileged_operation"
 };
 enum {
     PROCESS_START, PROCESS_EXIT, RUN_CHANGED, FILE_CHANGED, AUDIT_GAP, AUDIT_CLEARED,
-    AUDIT_POLICY, AUDIT_SERVICE, AUDIT_PRIVILEGE, AUDIT_RIGHT, TCP_ESTAB, DRIVER_APPEARED, MODULE_APPEARED, LARGE_GROWTH
+    AUDIT_POLICY, AUDIT_SERVICE, AUDIT_PRIVILEGE, AUDIT_RIGHT, TCP_ESTAB, DRIVER_APPEARED, MODULE_APPEARED, LARGE_GROWTH, PROCESS_WRITE_THREAD_RIGHTS, PRIVILEGE_DENIED
 };
 
 
@@ -239,13 +241,23 @@ static void observe_protected(Monitor *monitor, Observation *sample)
     }
 }
 
-static void audit_signal(Observation *sample, DWORD code)
+static void audit_signal(Observation *sample,const EVENTLOGRECORD *record)
 {
-    switch (code & 0xffff) {
+    const WCHAR *source=(const WCHAR *)((const BYTE *)record+sizeof *record);
+    if (record->Length<sizeof *record+sizeof(L"Security")+sizeof(DWORD) ||
+        _wcsnicmp(source,L"Security",8) || source[8] ||
+        (record->EventType!=EVENTLOG_AUDIT_SUCCESS && record->EventType!=EVENTLOG_AUDIT_FAILURE)) return;
+    switch (record->EventID & 0xffff) {
     case 517: ++sample->counts[AUDIT_CLEARED]; break;
     case 612: ++sample->counts[AUDIT_POLICY]; break;
     case 601: ++sample->counts[AUDIT_SERVICE]; break;
-    case 577: case 578: ++sample->counts[AUDIT_PRIVILEGE]; break;
+    case 560:
+        if (doctor_audit_process_rights(record)) ++sample->counts[PROCESS_WRITE_THREAD_RIGHTS];
+        break;
+    case 577: case 578:
+        ++sample->counts[AUDIT_PRIVILEGE];
+        if (record->EventType==EVENTLOG_AUDIT_FAILURE) ++sample->counts[PRIVILEGE_DENIED];
+        break;
     case 608: ++sample->counts[AUDIT_RIGHT]; break;
     }
 }
@@ -289,7 +301,7 @@ static void observe_audit(Monitor *monitor, Observation *sample)
             const EVENTLOGRECORD *record = (const EVENTLOGRECORD *)(buffer + pos);
             if (record->Length < sizeof *record || record->Length > used - pos ||
                 record->Length % sizeof(DWORD) || record->RecordNumber != last) break;
-            audit_signal(sample, record->EventID);
+            audit_signal(sample, record);
             pos += record->Length;
             ++last;
         }
@@ -653,7 +665,7 @@ static int self_test(void)
     release_monitor(&current);
     RegCloseKey(fixture);
     if (RegDeleteKeyW(HKEY_CURRENT_USER, test_key) != ERROR_SUCCESS) verdict = 1;
-    if (!doctor_review_test() || !doctor_policy_test()) verdict = 1;
+    if (!doctor_review_test() || !doctor_policy_test() || !doctor_audit_test()) verdict = 1;
     else serial("DOCTORAI_POLICY_ROUNDTRIP=PASS\r\n");
     serial(verdict ? "DOCTORAI_SELFTEST=FAIL\r\n" : "DOCTORAI_SELFTEST=PASS\r\n");
     return verdict;
@@ -702,7 +714,9 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, LPWSTR args, int show)
     if (!lstrcmpW(args,L"--center-test")) {
         HWND center=FindWindowW(L"#32770",L"XP25 Security Center");
         WCHAR caption[1000];
-        if (!center || !GetDlgItemTextW(center,431,caption,ARRAYSIZE(caption)) ||
+        DWORD_PTR used;
+        if (!center || !SendMessageTimeoutW(GetDlgItem(center,431),WM_GETTEXT,ARRAYSIZE(caption),(LPARAM)caption,
+                SMTO_ABORTIFHUNG|SMTO_BLOCK,500,&used) || !used ||
             !wcsstr(caption,L"Monitoring active in this session")) return 1;
         serial("DOCTORAI_CENTER=VISIBLE\r\n");
         return 0;

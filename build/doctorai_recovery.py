@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Recover pinned XP components into a new offline engineering overlay."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+from install_branding_overlay import lab, sha
+
+ROOT=Path(__file__).resolve().parents[1]
+COMPONENTS=('ntdll.dll','user32.dll','win32k.sys','winlogon.exe','DoctorAI.exe')
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def lineage(disk):
+    info=json.loads(subprocess.check_output(['qemu-img','info','--output=json','--backing-chain',str(disk)]))
+    return [Path(item['filename']).resolve() for item in info]
+
+
+def recover(reference, damaged, damaged_hash, output, components, incident):
+    manifest=json.loads((reference.parent/'image.json').read_text())
+    if not reference.is_relative_to(ROOT/'.work') or not damaged.is_relative_to(ROOT/'.work') or not output.is_relative_to(ROOT/'.work'):
+        raise ValueError('use private DoctorAI engineering images')
+    if damaged.stat().st_mode&0o222 or reference.stat().st_mode&0o222:
+        raise ValueError('both inputs must be frozen')
+    if not components or any(c not in COMPONENTS for c in components) or len(set(components))!=len(components):
+        raise ValueError('select one or more distinct protected components')
+    if sha(damaged)!=damaged_hash or sha(reference)!=manifest['disk_sha256']:
+        raise ValueError('frozen input hash mismatch')
+    chain=lineage(damaged)
+    if reference not in chain[1:] or any(p.stat().st_mode&0o222 for p in chain):
+        raise ValueError('damaged overlay must descend from the frozen reference')
+    if Path(manifest['base']).resolve() not in chain or sha(Path(manifest['base']))!=manifest['base_sha256']:
+        raise ValueError('unverified baseline')
+    output.mkdir(parents=True,exist_ok=False,mode=0o700)
+    old=Path.cwd()
+    report={'status':'preparing','reference':str(reference),'reference_sha256':manifest['disk_sha256'],
+            'unchanged_input':str(damaged),'input_sha256':damaged_hash,'incident':incident,'components':{}}
+    try:
+        os.chdir(output)
+        disk=output/'disk.qcow2'
+        golden={}
+        with lab.partition(reference,False) as part:
+            for c in components:
+                data=lab.run(['ntfscat',part,'/WINDOWS/system32/'+c])
+                if not data or len(data)>16*1024*1024: raise ValueError('invalid reference component size')
+                gold=output/(c+'.known-good')
+                gold.write_bytes(data)
+                gold.chmod(0o400)
+                golden[c]=(gold,digest(data))
+        lab.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',damaged,disk])
+        with lab.partition(disk,True) as part:
+            for c in components:
+                target='/WINDOWS/system32/'+c
+                before=digest(lab.run(['ntfscat',part,target]))
+                gold,expected=golden[c]
+                if before!=expected:
+                    lab.run(['ntfscp','-t',part,gold,target])
+                after=digest(lab.run(['ntfscat',part,target]))
+                if after!=expected: raise RuntimeError('repair readback failed for '+c)
+                report['components'][c]={'previous':before,'known_good':expected,'readback':after,
+                                         'restored':before!=expected}
+        (output/'image-check.log').write_bytes(lab.run(['qemu-img','check',disk]))
+        disk.chmod(0o400)
+        if sha(damaged)!=damaged_hash: raise RuntimeError('input changed during recovery')
+        report.update(status='verified',disk_sha256=sha(disk))
+    except Exception as error:
+        report.update(status='failed',error=str(error))
+        raise
+    finally:
+        (output/'recovery.json').write_text(json.dumps(report,indent=2)+'\n')
+        os.chdir(old)
+    return report
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ('reference','damaged','output'): p.add_argument('--'+name,required=True,type=Path)
+    p.add_argument('--damaged-sha256',required=True)
+    p.add_argument('--component',choices=COMPONENTS,action='append',required=True)
+    p.add_argument('--incident',type=int,help='local incident history reference')
+    a=p.parse_args()
+    print(json.dumps(recover(a.reference.resolve(),a.damaged.resolve(),a.damaged_sha256,a.output.resolve(),
+                             a.component,a.incident),indent=2))

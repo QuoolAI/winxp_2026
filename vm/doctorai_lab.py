@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guest checks for the IPv4-network-free DoctorAI preview."""
 import argparse
+from contextlib import ExitStack
 from contextlib import contextmanager
 import hashlib
 from http.client import HTTPConnection
@@ -63,40 +64,47 @@ def local_analyst(directory, model_port=None, external=None):
                 service.wait(timeout=10)
 
 
-def relay_observation(session, directory, model_port, external=None):
-    socket_path = directory/'doctor.sock'
-    with local_analyst(directory, model_port, external) as (location, env, url):
-        command = [sys.executable, str(location/'doctor_relay.py'), '--socket', str(socket_path),
-                   '--server', url]
-        (directory/'relay-command.json').write_text(json.dumps(command, indent=2)+'\n')
+@contextmanager
+def connected_analyst(directory, model_port, external):
+    with local_analyst(directory, model_port, external) as (location,env,url):
+        command=[sys.executable,str(location/'doctor_relay.py'),'--socket',str(directory/'doctor.sock'),
+                 '--server',url]
+        (directory/'relay-command.json').write_text(json.dumps(command,indent=2)+'\n')
         with (directory/'relay-receipt.log').open('w') as log:
-            with subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT) as relay:
+            with subprocess.Popen(command,env=env,stdout=log,stderr=subprocess.STDOUT) as relay:
                 try:
-                    # The guest monitor observes its real local state and writes COM2.
-                    start = len(session.serial())
-                    session.command('DoctorAI.exe --receipt-test')
-                    session.expect('DOCTORAI_ANALYST_RECEIPT=PASS', start, timeout=140)
-                    if relay.poll() is not None:
-                        raise RuntimeError('relay exited before receipt verification')
-                    session.shot('doctorai-receipt')
+                    yield location,env,url,relay
                 finally:
                     if relay.poll() is None:
                         relay.terminate()
                         relay.wait(timeout=5)
-        result = subprocess.check_output([sys.executable, str(location/'doctorctl.py'),
-                                          '--server', url, 'review'], env=env)
-        review = json.loads(result)
-        receipts = [json.loads(row)['doctorai_incident_id'] for row in
-                    (directory/'relay-receipt.log').read_text().splitlines()]
-        if (not review['incidents'] or review['incidents'][0]['id'] not in receipts
-                or review['incidents'][0]['assessment']['automatic_action'] is not None):
-            raise RuntimeError('the serialized observation did not produce the expected incident')
-        if (model_port or external) and not any(i['assessment']['model_status'] == 'responded' for i in review['incidents']):
-            raise RuntimeError('missing configured model response')
-        (directory/'relay-review.json').write_bytes(result)
 
 
-def test(image, output, accel, cpus, relay, model_port=None, external=None):
+def relay_observation(session,directory,connection,model_port,external,policy):
+    location,env,url,relay=connection
+    session.expect('DOCTORAI_ANALYST_RECEIPT=PASS',timeout=145)
+    if policy: session.expect('DOCTORAI_LAB_UNDO=PASS',timeout=175)
+    if relay.poll() is not None: raise RuntimeError('relay exited before receipt verification')
+    session.shot('doctorai-receipt')
+    result = subprocess.check_output([sys.executable, str(location/'doctorctl.py'),
+                                      '--server', url, 'review'], env=env)
+    review = json.loads(result)
+    receipts = [json.loads(row)['doctorai_incident_id'] for row in
+                (directory/'relay-receipt.log').read_text().splitlines()]
+    if not any(i['id'] in receipts for i in review['incidents']):
+        raise RuntimeError('the serialized observation did not produce the expected incident')
+    if (model_port or external) and not any(i['assessment']['model_status'] == 'responded' for i in review['incidents']):
+        raise RuntimeError('missing configured model response')
+    if policy:
+        if not any(i['id'] in receipts and i['assessment']['automatic_action']=='disable_enrolled_startup'
+                   and i.get('outcome')=='contained' for i in review['incidents']):
+            raise RuntimeError('missing recorded containment outcome')
+    elif any(i['assessment']['automatic_action'] is not None for i in review['incidents']):
+        raise RuntimeError('an aggregate observation unexpectedly triggered containment')
+    (directory/'relay-review.json').write_bytes(result)
+
+
+def test(image, output, accel, cpus, relay, model_port=None, external=None, policy_probe=None):
     if any(not path.is_relative_to(ROOT/'.work') for path in (image, output)):
         raise ValueError('use private .work files')
     manifest = json.loads((image.parent/'image.json').read_text())
@@ -107,6 +115,27 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None):
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     os.chdir(output)
     av.lab.run(['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', image, 'disk.qcow2'])
+    # Launch exact commands from a test-only startup script. The baseline's
+    # video hardware wizard can take focus partway through simulated typing.
+    startup=output/'DoctorAILab.cmd'
+    commands=['@echo off',r'start "" /wait "%SystemRoot%\system32\DoctorAI.exe" --self-test',
+              r'start "" "%SystemRoot%\system32\control.exe" DoctorAI.cpl',
+              ':status','ping -n 3 127.0.0.1 >nul',r'start "" /wait "%SystemRoot%\system32\DoctorAI.exe" --status-test',
+              'if errorlevel 1 goto status',r'start "" "%SystemRoot%\system32\control.exe" MerlinAI.cpl',
+              ':center','ping -n 3 127.0.0.1 >nul',r'start "" /wait "%SystemRoot%\system32\DoctorAI.exe" --center-test',
+              'if errorlevel 1 goto center']
+    if policy_probe:
+        if not relay or not model_port or not policy_probe.is_relative_to(ROOT/'.work'):
+            raise ValueError('policy exercise requires a private native probe and a local fixture model')
+        commands.append(r'start "" C:\xp25\doctor_policy_probe.exe')
+    if relay:
+        commands.extend([':receipt',r'start "" /wait "%SystemRoot%\system32\DoctorAI.exe" --receipt-test','if errorlevel 1 goto receipt'])
+    startup.write_bytes(('\r\n'.join(commands)+'\r\n').encode('ascii'))
+    with av.lab.partition(output/'disk.qcow2',True) as device:
+        if policy_probe:
+            av.lab.run(['ntfscp','-t',device,policy_probe,'/xp25/doctor_policy_probe.exe'])
+        av.lab.run(['ntfscp','-t',device,startup,
+                    '/Documents and Settings/All Users/Start Menu/Programs/Startup/DoctorAILab.cmd'])
     args = ['qemu-system-i386', '-name', output.name, '-machine', 'pc-i440fx-8.2',
             '-accel', accel if accel == 'kvm' else 'tcg,thread=single', '-cpu', 'qemu32',
             '-m', '768', '-smp', str(cpus), '-nodefaults', '-nic', 'none', '-vga', 'std',
@@ -121,32 +150,30 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None):
     checks = {}
     scale = 2 if accel == 'tcg' else 1
     try:
-        with av.lab.QMP() as q:
+        with ExitStack() as resources:
+            q=resources.enter_context(av.lab.QMP())
+            connection=resources.enter_context(connected_analyst(output,model_port,external)) if relay else None
             checks['logon_attempts'] = av.logon(output, q, scale)
             session = QuoolLab(output, q, scale)
-            session.ui.key('esc', 'esc')
             started = time.monotonic()
             # One test process emits all three results, including its reversible
             # registry transaction. Flushes can be slow on a busy host disk.
-            session.command('DoctorAI.exe --self-test')
             session.expect('DOCTORAI_SELFTEST=PASS',timeout=85)
             session.expect('DOCTORAI_POLICY_ROUNDTRIP=PASS',timeout=3)
             checks['process_registry_and_review_selftest'] = True
-            checks['script_observed_ms'] = round((time.monotonic()-started)*1000)
-            session.command('control DoctorAI.cpl')
-            session.command('DoctorAI.exe --status-test', 'DOCTORAI_STATUS=VISIBLE')
+            checks['selftest_observer_wait_ms'] = round((time.monotonic()-started)*1000)
+            session.expect('DOCTORAI_STATUS=VISIBLE',timeout=75)
             checks['control_panel_launch'] = True
             session.shot('doctorai-status')
-            mark=len(session.serial())
-            session.command('control MerlinAI.cpl')
-            session.command('DoctorAI.exe --center-test','DOCTORAI_CENTER=VISIBLE')
+            session.expect('DOCTORAI_CENTER=VISIBLE',timeout=75)
             session.shot('xp25-security-center')
             session.ui.key('esc')
             checks['health_and_updates_security_center']=True
             if relay:
                 started = time.monotonic()
-                relay_observation(session, output, model_port, external)
+                relay_observation(session,output,connection,model_port,external,bool(policy_probe))
                 checks['com2_relay_to_local_analyst'] = True
+                if policy_probe: checks['enrollment_corroborated_containment_undo']=True
                 checks['script_relay_observed_ms'] = round((time.monotonic()-started)*1000)
             power_off(session.ui)
             checks['guest_shutdown'] = True
@@ -169,5 +196,7 @@ if __name__ == '__main__':
     parser.add_argument('--relay', action='store_true')
     parser.add_argument('--model-port', type=int, help='private loopback model named xp25-local')
     parser.add_argument('--analyst-url',help='private forwarded TLS endpoint of the separate analysis guest')
+    parser.add_argument('--policy-probe',type=Path)
     args = parser.parse_args()
-    test(args.image.resolve(), args.output.resolve(), args.accel, args.cpus, args.relay, args.model_port, args.analyst_url)
+    test(args.image.resolve(), args.output.resolve(), args.accel, args.cpus, args.relay, args.model_port, args.analyst_url,
+         args.policy_probe.resolve() if args.policy_probe else None)

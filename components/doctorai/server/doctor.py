@@ -20,6 +20,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 MAX_BODY = 8192
 MAX_REPLY = 32768
 SIGNALS = {
+    'process_write_thread_rights': 'Security auditing recorded a request for a process handle with both write-memory and create-thread rights. The rights do not establish use, injection or harmful intent.',
+    'denied_privileged_operation': 'Security auditing recorded a failed privileged service or object operation. The denial is not evidence of successful elevation.',
     'tcp_established': 'A newly observed established IPv4 TCP socket. Endpoint identities are withheld.',
     'driver_appeared': 'A loaded driver appeared between two system snapshots.',
     'module_appeared': 'A sampled process acquired a module between observations of the same process lifetime.',
