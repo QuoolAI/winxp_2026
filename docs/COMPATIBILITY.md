@@ -1,5 +1,9 @@
 # Compatibility matrix
 
+## Ollama provider, 2026-12-02
+
+The released revision 34 QuoolAI engine generated the Screen resolution article through Ollama v0.12.11 with an explicit chat template. This run verifies one local-provider context on UP KVM. The authenticated OpenAI path still lacks guest evidence. [Scope and results](quoolai.md)
+
 ## System Properties Advanced, 2026-12-02
 
 The UP KVM guest selected Performance, User Profiles, and Startup and Recovery in the installed System Properties dialog. Each click showed the corresponding article, preserved the original page and left its Settings dialog closed. [Guest observations](quoolai.md)

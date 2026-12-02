@@ -248,7 +248,7 @@ The same installed QuoolAI.exe, SHA-256 `776155e7791b18cbf87e60a5280a28a79f1f038
 | KVM MP | accept-mp-38 | `2443f380a2b6089b80851dedb3046402e2606fd8adf6c9e70e3717d695790255` | 4,860 ms |
 | TCG UP | accept-tcg-38 | same as KVM UP | 5,459 ms |
 
-Each run recorded the stock question-mark path, the ordinary caption and second-click cancellation, Screen resolution offline, F1, a registered control, generated and cached answers, click suppression, the credential-window exclusion, both theme checks and guest shutdown. The selection intervals include host input injection and polling. Each directory contains the exact launch arguments, screenshots, checks, guest-origin shutdown event and a QCOW2 structural check. Earlier attempts in `release-up-35`, `release-mp-35`, `release-tcg-35` and `release-up-37` retained their original results. The paid OpenAI endpoint and the Ollama runtime still require authenticated or configured end-to-end tests. Private TLS local inference is recorded separately in `model-kvm-08`.
+Each run recorded the stock question-mark path, the ordinary caption and second-click cancellation, Screen resolution offline, F1, a registered control, generated and cached answers, click suppression, the credential-window exclusion, both theme checks and guest shutdown. The selection intervals include host input injection and polling. Each directory contains the exact launch arguments, screenshots, checks, guest-origin shutdown event and a QCOW2 structural check. Earlier attempts in `release-up-35`, `release-mp-35`, `release-tcg-35` and `release-up-37` retained their original results. The paid OpenAI endpoint still requires an authenticated test. The Ollama regression appears below. Private TLS local inference is recorded separately in `model-kvm-08`.
 
 ```sh
 python3 vm/quoolai_lab.py --image .work/public-up-34/disk.qcow2 --iso .work/probe-38.iso --output .work/repeat-quool-release-up
@@ -273,3 +273,17 @@ cc -Wall -Wextra -Werror -o .work/https/sysdm-context-43 tests/quool_context.c c
 .work/https/sysdm-context-43
 python3 vm/quoolai_lab.py --system-controls --image .work/sysdm-image-43/disk.qcow2 --iso .work/sysdm-probe-45.iso --output .work/repeat-system-controls
 ```
+
+## Ollama in an isolated XP25 guest, 2026-12-02
+
+The KVM UP run in `.work/ollama-up-48` selected Screen resolution, opened the built-in help and used Ask AI. QuoolAI sent the built-in setting reference and numeric control context through the private TLS relay. Ollama returned a 125-word article. The native popup identified it as a fresh AI explanation. The guest shut down normally and the test disk passed structural validation. The screenshot, launch arguments and shutdown event are in the run directory.
+
+The host used [Ollama v0.12.11](https://github.com/ollama/ollama/releases/tag/v0.12.11), Linux AMD64 archive SHA-256 `fb140ea4243706d0087b0108418ee5c6f74edcebf5f14e2f289b8e36bd303d0f`, and the project-retained [Qwen2.5 1.5B Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), SHA-256 `6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e`. The imported GGUF needed an explicit Qwen chat template in this Ollama version. The initial template-free run `ollama-up-47` passed transport and returned an off-topic, 376-word response. The configured run used the [Modelfile template mechanism](https://docs.ollama.com/modelfile), with the template and logs in `.work/ollama-41/`.
+
+The XP image SHA-256 is `a17d901396adf03472b3cccfa05671ef8c6f9775d04cb39b8193359c03f1f664`. It contains the revision 34 QuoolAI executable and adds the private test CA. The normal package uses the public-root bundle. The lab configures its local endpoint before starting QuoolAI and launches Display Properties through the installed control panel. The provider test covers one setting. The article described resolution in pixels and included an unverified detail about display behavior. The popup marks details as potentially inferred. The live authenticated OpenAI route remains unverified.
+
+```sh
+python3 vm/quoolai_lab.py --image .work/ollama-image-41/disk.qcow2 --iso .work/sysdm-probe-45.iso --output .work/repeat-ollama --model-port 19350
+```
+
+The command expects the private `tests/quool_model_tls.py` relay on TCP 19350, forwarding to the host's Ollama loopback endpoint. Attach the test CA only to a disposable image.

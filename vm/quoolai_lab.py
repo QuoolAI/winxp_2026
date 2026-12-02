@@ -318,15 +318,9 @@ class QuoolLab:
     def live(self):
         self.expect('QUOOL_WATCH_READY')
         self.expect('QUOOL_MOCK_CONFIGURED')
-        self.expect('QUOOL_ARTICLE title=Windows interface help')
-        self.close_article()
-        mark = len(self.serial())
-        display = 'QUOOL_DISPLAY id=1808'
-        if 'QUOOL_TEST_LAUNCH_KEYS' in self.serial():
-            self.prepare_test_child('ctrl-alt-f2', display)
-        else:
-            self.command('control desk.cpl,,4', display)
-        slider = self.coords(display + ' class=msctls_trackbar32', mark)
+        display = 'QUOOL_DISPLAY id=1808 class=msctls_trackbar32'
+        self.expect(display, timeout=60)
+        slider = self.coords(display, len(self.serial()))
         self.pick(slider, r'QUOOL_ARTICLE title=Screen resolution \| source=Built-in reference')
         mark = len(self.serial())
         self.click(*self.coords('QUOOL_ASK', self.serial().rfind('QUOOL_ARTICLE title=Screen resolution')))
@@ -529,9 +523,11 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         if not protection_only:
             cmd.append(r'D:\quool_probe.exe '+('--live-config' if model_port else '--mock-config'))
         if model_port:
-            cmd.append(r'start "" "%SystemRoot%\QuoolAI.exe"')
+            cmd.append(r'start "" "%SystemRoot%\QuoolAI.exe" --resident')
         observer='--watch-lock' if lock_only else '--watch-controls' if controls or browser or system_controls else '--watch'
         cmd.append(r'start "" D:\quool_probe.exe '+observer)
+        if model_port:
+            cmd.append(r'start "" "%SystemRoot%\system32\rundll32.exe" shell32.dll,Control_RunDLL desk.cpl,,4')
         if not model_port and not protection_only:
             cmd.append(r'start "" D:\quool_probe.exe --mock')
         if frame_cases:
@@ -545,8 +541,10 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         if protection_only:
             cmd.append(r'start "" D:\aero_probe.exe watch-display')
         bootstrap.write_bytes(('\r\n'.join(cmd)+'\r\n').encode('ascii'))
+        startup_name = 'QuoolAI.cmd' if model_port else 'QuoolAILab.cmd'
         with av.lab.partition(output/'disk.qcow2',True) as device:
-            av.lab.run(['ntfscp','-t',device,bootstrap,'/Documents and Settings/All Users/Start Menu/Programs/Startup/QuoolAILab.cmd'])
+            av.lab.run(['ntfscp','-t',device,bootstrap,
+                        '/Documents and Settings/All Users/Start Menu/Programs/Startup/' + startup_name])
         command = ['qemu-system-i386', '-name', output.name, '-machine', 'pc-i440fx-8.2',
                    '-accel', accel if accel == 'kvm' else 'tcg,thread=single',
                    '-cpu', 'qemu32', '-m', '1024', '-smp', str(cpus), '-nodefaults', '-nic', 'none',

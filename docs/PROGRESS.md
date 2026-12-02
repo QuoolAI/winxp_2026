@@ -1,5 +1,9 @@
 # Development progress
 
+## Ollama provider, 2026-12-02
+
+The KVM XP25 guest displayed a fresh 125-word Screen resolution article from a loopback Ollama model through the private TLS relay and powered off normally. A raw GGUF import required the Qwen chat template for this model. [Provider setup and evidence](quoolai.md)
+
 ## System Properties Advanced, 2026-12-02
 
 QuoolAI distinguishes the three Settings buttons on the installed System Properties Advanced page. The host mapping tests and the UP KVM control-selection run passed. [System Properties reference and evidence](quoolai.md)
