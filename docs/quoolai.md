@@ -287,3 +287,7 @@ python3 vm/quoolai_lab.py --image .work/ollama-image-41/disk.qcow2 --iso .work/s
 ```
 
 The command expects the private `tests/quool_model_tls.py` relay on TCP 19350, forwarding to the host's Ollama loopback endpoint. Attach the test CA only to a disposable image.
+
+## Standalone combined disk check, 2026-12-02
+
+The standalone combined disk also passed the UP KVM System Properties regression and shut down normally. The independent run is `.work/sysdm-package-up-49`. The parent is a private reflink copy of `../xp25-doctorai/.work/doctorai/standalone-up-46/disk.qcow2`, SHA-256 `f36eb86708d025750c7bd1d5bd489f423ec3b78753bf5083d60759d8d7dbe770`. It contains both assistants and has no backing disk. The preceding attempt reached the XP25 desktop and displayed offline help. Its keyboard-based harness did not reach the System Properties page. The retest launched the actual control panel from the disposable test guest's startup script.

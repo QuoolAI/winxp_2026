@@ -430,7 +430,7 @@ class QuoolLab:
 
     def system_controls(self):
         self.expect('QUOOL_WATCH_READY')
-        self.command('rundll32 shell32.dll,Control_RunDLL sysdm.cpl,,3', 'QUOOL_SYSDM_PERFORMANCE')
+        self.expect('QUOOL_SYSDM_PERFORMANCE', timeout=60)
         for key, title in (('PERFORMANCE', 'Performance Options'),
                            ('PROFILES', 'User Profiles'), ('RECOVERY', 'Startup and Recovery')):
             marker = 'QUOOL_SYSDM_' + key
@@ -528,6 +528,8 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         cmd.append(r'start "" D:\quool_probe.exe '+observer)
         if model_port:
             cmd.append(r'start "" "%SystemRoot%\system32\rundll32.exe" shell32.dll,Control_RunDLL desk.cpl,,4')
+        elif system_controls:
+            cmd.append(r'start "" "%SystemRoot%\system32\rundll32.exe" shell32.dll,Control_RunDLL sysdm.cpl,,3')
         if not model_port and not protection_only:
             cmd.append(r'start "" D:\quool_probe.exe --mock')
         if frame_cases:
