@@ -304,3 +304,5 @@ The positive case reached the 30-second deadline and received no valid model res
 python3 build/doctorai_image.py --base ../xp25-quoolai/.work/sysdm-image-43/disk.qcow2 --sha256 9347e7f6ad2b3eef49ac6b2f8bc7d0af96947642c5a994dcbbc568c9ee714104 --build .work/doctorai/cadence-39 --output .work/doctorai/rebuild-combined-up
 python3 build/doctorai_package.py --source .work/doctorai/rebuild-combined-up/disk.qcow2 --output .work/doctorai/rebuild-standalone-up --reflink
 ```
+
+The UP KVM run `../xp25-quoolai/.work/sysdm-package-up-49` booted this standalone disk, verified the three QuoolAI articles and shut down normally. Offline readback from the frozen run disk verified both installed executable digests. It also recovered a 71-second DoctorAI observation with the process, startup registry, protected-file, security-log, TCP and driver sensors available. The module and memory sensors reported partial coverage. The readback summary and exact commands are in the run's `installed-readback/` directory.
