@@ -295,3 +295,12 @@ Start `tests/doctor_fixture_model.py --port 19345` separately for the MP contain
 A host-only comparison used the retained XP guest observations from `policy-pair-41` and the same enrolled-entry replay captured during `confirm-mp-40`. The [Qwen3-4B-Instruct-2507 Q4_K_M quantization](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) was pinned at revision `a06e946bb6b655725eafa393f4a9745d460374c9`, SHA-256 `3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597`. The source manifest, upstream license, command, runner logs, and result are in `.work/doctorai/qwen3-4b-42/`. The cold run exceeded its startup deadline. The retry used llama.cpp b7694 with `-c 2048 -t 3 -np 1 --temp 0 --seed 42 --no-repack` and the released service's model client and deadlines.
 
 The positive case reached the 30-second deadline and received no valid model response. The six benign cases received insufficient-evidence verdicts in 16.49–25.08 seconds. No request received a malicious verdict or an action. This candidate failed qualification and the dedicated analyst continues to use the recorded 1.5B test configuration. The case describes a policy reversal and its repeated observation. The evidence available to the model does not identify the program or person that restored the entry.
+
+## Combined standalone image with System Properties help, 2026-12-02
+
+`.work/doctorai/standalone-up-46/disk.qcow2` contains the DoctorAI agent from the verified transport and rollback matrix and the QuoolAI build with the three new System Properties articles. Its SHA-256 is `f36eb86708d025750c7bd1d5bd489f423ec3b78753bf5083d60759d8d7dbe770`. The 32 GiB virtual disk has no backing file. The package records its layer assembly commands and original checksums in `image.json`. The sector comparison against the staged installation and the QCOW2 structural check both passed.
+
+```sh
+python3 build/doctorai_image.py --base ../xp25-quoolai/.work/sysdm-image-43/disk.qcow2 --sha256 9347e7f6ad2b3eef49ac6b2f8bc7d0af96947642c5a994dcbbc568c9ee714104 --build .work/doctorai/cadence-39 --output .work/doctorai/rebuild-combined-up
+python3 build/doctorai_package.py --source .work/doctorai/rebuild-combined-up/disk.qcow2 --output .work/doctorai/rebuild-standalone-up --reflink
+```
