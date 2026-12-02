@@ -2,7 +2,7 @@
 
 ## DoctorAI release transport, 2026-12-02
 
-The combined standalone XP25 image booted and exchanged live observations with a dedicated TLS analyst. MP verified the native startup-policy action and exact Undo with a deterministic verdict. TCG verified program preferences, native sensing and shutdown. The live 1.5B model missed the controlled positive case. [DoctorAI engineering results](doctorai.md)
+The combined standalone XP25 image booted and exchanged live observations with a dedicated TLS analyst. MP verified the native startup-policy action and exact Undo with a deterministic verdict. TCG verified program preferences, native sensing and shutdown. The live 1.5B model missed the controlled positive case. A 4B comparison on the retained evidence timed out on the positive and abstained on the six benign cases. [DoctorAI engineering results](doctorai.md)
 
 ## Program trust preferences, 2026-11-30
 

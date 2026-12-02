@@ -289,3 +289,9 @@ python3 vm/doctorai_lab.py --accel tcg --image .work/doctorai/cadence-up-39/disk
 ```
 
 Start `tests/doctor_fixture_model.py --port 19345` separately for the MP containment test. Launch arguments for the paired analyst VM and XP guest are in `policy-pair-41/command.json` and `policy-pair-41/xp/inputs.json`. The private analyst media manifest identifies the base, seed and model ISO. Keep the seed and owner credentials local.
+
+## Larger local model comparison, 2026-12-02
+
+A host-only comparison used the retained XP guest observations from `policy-pair-41` and the same enrolled-entry replay captured during `confirm-mp-40`. The [Qwen3-4B-Instruct-2507 Q4_K_M quantization](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) was pinned at revision `a06e946bb6b655725eafa393f4a9745d460374c9`, SHA-256 `3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597`. The source manifest, upstream license, command, runner logs, and result are in `.work/doctorai/qwen3-4b-42/`. The cold run exceeded its startup deadline. The retry used llama.cpp b7694 with `-c 2048 -t 3 -np 1 --temp 0 --seed 42 --no-repack` and the released service's model client and deadlines.
+
+The positive case reached the 30-second deadline and received no valid model response. The six benign cases received insufficient-evidence verdicts in 16.49–25.08 seconds. No request received a malicious verdict or an action. This candidate failed qualification and the dedicated analyst continues to use the recorded 1.5B test configuration. The case describes a policy reversal and its repeated observation. The evidence available to the model does not identify the program or person that restored the entry.
