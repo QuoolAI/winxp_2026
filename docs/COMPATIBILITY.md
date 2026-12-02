@@ -1,5 +1,9 @@
 # Compatibility matrix
 
+## DoctorAI release transport, 2026-12-02
+
+DoctorAI shipped in the combined offline engineering image and exercised native sensors, Security Center status and clean shutdown under KVM UP, KVM MP and TCG. Automatic containment coverage is limited to an enrolled current-user startup value. Real-model qualification remains open. [DoctorAI coverage and fixture results](doctorai.md)
+
 ## Program trust preferences, 2026-11-30
 
 The `trust-up-32` KVM guest validated the native trust store through enrollment, same-account process matching, invalidation and revocation. Live Windows file-picker coverage is tracked separately. The remote service rejects trust counts above the observed process-start count. [Native and analyst scope](doctorai.md)

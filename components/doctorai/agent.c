@@ -524,8 +524,9 @@ static void update_status(void)
     DWORD duration;
     char text[MAX_SAMPLE];
     DWORD now = GetTickCount(), seconds = (now - sample_tick) / 1000;
-    static unsigned ticks;
-    static BOOL saved;
+    static DWORD last_attempt, last_export;
+    static BOOL attempted, exported, evidence_pending, saved;
+    unsigned i;
     static char last_policy[33];
     char observed_policy[33] = {0};
     sample_tick = now;
@@ -533,9 +534,14 @@ static void update_status(void)
     capture(&current, &sample, run_key);
     doctor_policy_observe(observed_policy);
     aggregate(&sample, seconds, &total, &duration);
-    if (!(ticks % 5)) saved = export_path[0] && export_sample(&total, duration);
-    if (serial_feed && ticks == 0) serial_status = "collecting";
-    ++ticks;
+    for (i=0; i<ARRAYSIZE(sample.counts); ++i)
+        if (sample.counts[i]) { evidence_pending=TRUE; break; }
+    if (observed_policy[0] && !strcmp(observed_policy,last_policy)) evidence_pending=TRUE;
+    if (!exported || now-last_export>=10000) {
+        saved=export_path[0] && export_sample(&total,duration);
+        last_export=now;
+        exported=TRUE;
+    }
     if (transmitting && WaitForSingleObject(transmitting, 0) == WAIT_OBJECT_0) {
         DWORD code;
         if (GetExitCodeThread(transmitting, &code) && code == TRUE) {
@@ -548,16 +554,23 @@ static void update_status(void)
         } else {
             serial_status = "no matching receipt";
             model_status = "unknown";
+            evidence_pending = TRUE;
         }
         CloseHandle(transmitting);
         transmitting = NULL;
     }
-    if (serial_feed && !transmitting && (ticks == 1 || ticks % WINDOW_SAMPLES == 0)) {
+    /* WM_TIMER coalesces while XP is busy. Keep due evidence pending until a
+       worker is available. Unsigned differences handle tick counter wrap. */
+    if (serial_feed && !transmitting && (!attempted || now-last_attempt>=60000 ||
+                                        (evidence_pending && now-last_attempt>=15000))) {
         ZeroMemory(&pending,sizeof pending);
         if (*observed_policy && !strcmp(observed_policy,last_policy)) strcpy(pending.policy,observed_policy);
         pending.sample = total;
         pending.seconds = duration;
         transmitting = CreateThread(NULL, 0, publish_console, &pending, 0, NULL);
+        attempted=TRUE;
+        last_attempt=now;
+        if (transmitting) evidence_pending=FALSE;
         serial_status = transmitting ? "awaiting analyst" : "worker unavailable";
     }
     strcpy(last_policy, observed_policy);

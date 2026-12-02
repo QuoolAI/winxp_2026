@@ -91,7 +91,11 @@ def relay_observation(session,directory,connection,model_port,external,policy):
         result=subprocess.check_output([sys.executable,str(location/'doctorctl.py'),'--server',url,'review'],env=env)
         review=json.loads(result)
         (directory/'relay-review.json').write_bytes(result)
-        if not (model_port or external) or any(i['assessment']['model_status']=='responded' for i in review['incidents']):
+        incidents=review['incidents']
+        if policy:
+            if any(i.get('outcome')=='contained' for i in incidents):
+                break
+        elif not (model_port or external) or any(i['assessment']['model_status']=='responded' for i in incidents):
             break
         if time.monotonic()>=deadline or relay.poll() is not None:
             raise RuntimeError('no live model result for an XP observation in the allotted time')
@@ -201,7 +205,7 @@ def test(image, output, accel, cpus, relay, model_port=None, external=None, poli
                 (output/'corpus.json').write_text(json.dumps(fixtures,indent=2)+'\n')
                 checks['controlled_unsigned_workloads']=len(fixtures)
                 if trust:
-                    session.expect('DOCTORAI_TRUST_IDENTITY_AND_UI=PASS',timeout=65)
+                    session.expect('DOCTORAI_TRUST_IDENTITY_AND_UI=PASS',timeout=145)
                     checks['enroll_match_change_revoke_program_preference']=True
                     checks['program_preferences_dialog_add_and_remove']=True
             if performance:

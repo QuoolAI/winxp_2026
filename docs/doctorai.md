@@ -34,8 +34,10 @@ and Updates applet. The original applet is backed up during image preparation.
 
 ## Evidence transport and analysis
 
-A VM can use `DoctorAI.exe --serial-feed` to write approximately one
-minute of aggregated observations to COM2. Attach COM2 to a host-owned
+A VM can use `DoctorAI.exe --serial-feed` to send the rolling observation
+window to COM2. The agent starts a request at launch, after at least 15
+seconds when it has pending evidence, and at least once per minute when
+the serial worker is free. Attach COM2 to a host-owned
 QEMU Unix serial socket underneath a mode-0700 directory. The host relay
 validates each bounded JSON line and submits it to the configured analyst.
 Keep the analyst on loopback HTTP or use authenticated HTTPS for a remote
@@ -260,3 +262,30 @@ In `.work/doctorai/trust-up-32`, the NT 5.1 guest exercised enrollment, same-acc
 The native file-dialog exercise in `trust-mp-35` opened Trusted programs, selected the test executable in the Windows Open dialog, found the new row, verified recognition of the running program and removed the row. The guest emitted `DOCTORAI_TRUST_UI=PASS`. The test harness missed a separate serial marker from the earlier self-test, so this run alone does not establish a complete matrix pass.
 
 The model evaluation reports its controlled positive detection rate, raw malicious classifications among the six benign cases, and whether the expected containment plans were produced. The two-VM transport receipt and the fixture qualification appear as separate fields in the paired run. For `paired-14`, all seven requests received model responses. Zero of six benign cases received a malicious verdict. Zero of one replayed policy violations received a confirmed detection or containment plan. The fixture qualification failed.
+
+## Release transport and rollback, 2026-12-02
+
+The agent uses elapsed time to schedule observations. It tracks newly observed evidence while a request is in flight and retries after a missing receipt. Exports capture the bounded rolling window approximately every ten seconds. The pending flag does not make the window a durable event queue. Long outages can outlast the window.
+
+The relay correlates a containment outcome with the action receipt's nonce and incident ID. A missing outcome leaves that incident unresolved and the relay continues reading the serial connection. Both transport retries and late-outcome handling have host regression coverage. Nine host tests passed.
+
+The standalone combined UP disk in `.work/doctorai/standalone-up-39/disk.qcow2` has SHA-256 `1779c5f462623aae34646a4f710c55b9546776c0f7d2f4758b10040c1b30db06`. The staged installation upgrades an existing frozen engineering parent and checks the saved original Health and Updates applet. The standalone output is sector-equivalent to the staged image, has no backing file and passed `qemu-img check`. The installed DoctorAI.exe SHA-256 is `48919d92ca67ec36c2bcb02b467eff449ec4dfec39a02df42ec23445af39dfd6`. The combined image also retains QuoolAI from `public-up-34`.
+
+| Run under `.work/doctorai/` | Guest result |
+| --- | --- |
+| policy-pair-41 | Standalone XP KVM UP boot, six controlled workloads and live model receipt from a separate TLS analyst KVM guest. Both guests shut down normally. The model qualification failed. |
+| confirm-mp-40 | KVM MP and deterministic model fixture. The native agent enforced one enrolled policy, the server recorded the correlated outcome, and the user restored the exact registry value through Undo. Native incident history and guest shutdown passed. |
+| cadence-tcg-40 | TCG UP with the same agent build. Six controlled workloads, native file-picker enrollment and revocation, sensor benchmark, model-unavailable receipt and guest shutdown passed. |
+| trust-mp-38 and trust-tcg-36 | Native program preference file-picker and list removal passed on the previous release in MP KVM and TCG. |
+| cadence-contain-mp-39 | The native agent observed containment and exact Undo. The previous relay timed out before it recorded its outcome. |
+| paired-release-34 | The initial serial baseline reached the analyst. Subsequent process activity remained visible in the local observation window, but the analyst never received it. |
+
+The newer policy prompt gives the model the order of the owner's action, reappearance and confirmation. The writer's identity and the executable's intent remain unknown. The live Qwen2.5 1.5B run `policy-pair-41` answered seven cases. All six benign workloads received benign verdicts. The live model gave the simulated startup-policy violation a suspicious verdict, so it produced no automatic containment. The fixture measures simple telemetry, with one positive and six benign cases. It is insufficient for antivirus-replacement qualification or a population false-positive estimate.
+
+```sh
+python3 -m unittest discover -s tests -p test_doctorai.py
+python3 vm/doctorai_lab.py --cpus 2 --image .work/doctorai/cadence-mp-39/disk.qcow2 --output .work/doctorai/repeat-confirm-mp --relay --model-port 19345 --policy-probe .work/doctorai/cadence-39/doctor_policy_probe.exe
+python3 vm/doctorai_lab.py --accel tcg --image .work/doctorai/cadence-up-39/disk.qcow2 --output .work/doctorai/repeat-cadence-tcg --relay --corpus-probe .work/doctorai/cadence-39/doctor_corpus.exe --trust --performance
+```
+
+Start `tests/doctor_fixture_model.py --port 19345` separately for the MP containment test. Launch arguments for the paired analyst VM and XP guest are in `policy-pair-41/command.json` and `policy-pair-41/xp/inputs.json`. The private analyst media manifest identifies the base, seed and model ISO. Keep the seed and owner credentials local.

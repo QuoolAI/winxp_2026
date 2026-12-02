@@ -40,13 +40,27 @@ def stage(base, expected, build, out, mp_kernel=None, mp_hal=None):
             lab.run(['ntfscp', '-t', device, startup, startup_path])
             if lab.run(['ntfscat', device, startup_path]) != startup.read_bytes():
                 raise ValueError('monitor startup readback mismatch')
-            original_cpl = lab.run(['ntfscat', device, '/WINDOWS/system32/MerlinAI.cpl'])
-            if hashlib.sha256(original_cpl).hexdigest() != '6c5fda3baa330d32b5c9f5c5d5ed03e143ef861356a75d9bf1e1da82bf12572a':
-                raise ValueError('unexpected installed XP25 Health and Updates applet')
+            installed = lab.run(['ntfscat', device, '/WINDOWS/system32/MerlinAI.cpl'])
+            original_hash = '6c5fda3baa330d32b5c9f5c5d5ed03e143ef861356a75d9bf1e1da82bf12572a'
+            installed_hash = hashlib.sha256(installed).hexdigest()
+            backup_path = '/xp25/merlin-center-before.cpl'
+            if installed_hash == original_hash:
+                original = installed
+            else:
+                # An upgrade starts from a pinned engineering installation. Keep
+                # the original archived applet across successive derived images.
+                previous = json.loads((base.parent/'image.json').read_text())
+                if (previous.get('disk_sha256') != expected or
+                        previous.get('files',{}).get('MerlinAI.cpl') != installed_hash):
+                    raise ValueError('unexpected installed XP25 Health and Updates applet')
+                original = lab.run(['ntfscat',device,backup_path])
+                if hashlib.sha256(original).hexdigest() != original_hash:
+                    raise ValueError('unexpected original applet backup')
             backup=out/'merlin-center-before.cpl'
-            backup.write_bytes(original_cpl)
-            lab.run(['ntfscp','-t',device,backup,'/xp25/merlin-center-before.cpl'])
-            if lab.run(['ntfscat',device,'/xp25/merlin-center-before.cpl']) != original_cpl:
+            backup.write_bytes(original)
+            if installed_hash == original_hash:
+                lab.run(['ntfscp','-t',device,backup,backup_path])
+            if lab.run(['ntfscat',device,backup_path]) != original:
                 raise ValueError('original applet backup readback mismatch')
             for name, path in files.items():
                 target = '/WINDOWS/system32/' + name

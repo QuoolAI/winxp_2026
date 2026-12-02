@@ -48,8 +48,7 @@ VERDICTS = ('benign', 'suspicious', 'malicious', 'insufficient')
 REVIEW = ('expected_activity', 'unexpected_activity', 'uncertain')
 RECOVERABLE = {'ntdll.dll', 'user32.dll', 'win32k.sys', 'winlogon.exe', 'DoctorAI.exe'}
 PROMPT = (
-    'You are a defensive analyst reviewing aggregate Windows XP observations. '
-    'Events in the same sample may be unrelated. They lack actor and authorization attribution. '
+    'You are a defensive analyst reviewing observed Windows XP behavior. '
     'Common administrative, modding, debugging, key generation and unsigned software are not '
     'malicious categories. Never invent evidence or propose commands. '
     'Return JSON with exactly classification, evidence, explanation and next_step fields. '
@@ -127,10 +126,14 @@ class Model:
             'max_tokens': 480,
             'messages': [
                 {'role': 'system', 'content': PROMPT + (
-                    ' This case concerns one startup entry. The recorded owner decision, reappearance and '
-                    'confirmation refer to that entry. Assess the observed behavior. Its writer, method and '
-                    'program intent are unknown. Explain what the evidence establishes and what remains uncertain.'
-                    if policy else '')},
+                    ' Assess the change to the owner’s startup configuration. In chronological order, '
+                    'the owner explicitly disabled one entry, the same executable registration returned, '
+                    'and an independent later read verified that it was enabled again. The recorded '
+                    'owner policy still calls for that exact registration to remain disabled. Consider '
+                    'the consequence for the next logon. The writer and the executable’s intent are '
+                    'unknown. Limit your verdict to the observed configuration change.'
+                    if policy else ' These are whole-machine counters. Events may be unrelated. '
+                    'They carry no actor or authorization attribution.')},
                 {'role': 'user', 'content': json.dumps({
                     'seconds': observation['seconds'], 'sensors': observation['sensors'],
                     'observations': evidence, 'owner_feedback_counts': feedback

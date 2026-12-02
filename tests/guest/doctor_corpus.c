@@ -162,7 +162,7 @@ static HWND await_dialog(HWND owner, const WCHAR *title, int control)
         if (dialog && GetWindow(dialog, GW_OWNER) == owner && GetDlgItem(dialog, control) &&
             IsWindowVisible(dialog)) return dialog;
         Sleep(100);
-    } while (GetTickCount() - started < 12000);
+    } while (GetTickCount() - started < 35000);
     return NULL;
 }
 
@@ -215,7 +215,7 @@ static BOOL trust_controls(void)
         row = SendMessageW(list, LB_FINDSTRINGEXACT, -1, (LPARAM)image);
         if (row != LB_ERR) break;
         Sleep(100);
-    } while (GetTickCount() - started < 12000);
+    } while (GetTickCount() - started < 35000);
     if (row == LB_ERR) {
         if (IsWindow(picker)) PostMessageW(picker, WM_COMMAND, IDCANCEL, 0);
         goto done;

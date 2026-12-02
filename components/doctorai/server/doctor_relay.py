@@ -15,20 +15,29 @@ from urllib.request import ProxyHandler, Request, build_opener
 from doctor import MAX_BODY, NoRedirects, validate
 
 
-def frames(reader):
+def serial_lines(reader):
     while True:
         line = reader.readline(MAX_BODY + 1)
         if not line:
             return
         if len(line) > MAX_BODY or not line.endswith(b'\n'):
             raise ValueError('invalid serial frame length')
-        nonce = None
-        if line.startswith(b'D1 '):
-            prefix = re.fullmatch(rb'D1 ([0-9a-f]{32}) (.+)\r?\n', line)
-            if not prefix:
-                raise ValueError('invalid tagged observation')
-            nonce, line = prefix[1], prefix[2]
-        yield nonce, validate(json.loads(line))
+        yield line
+
+
+def observation(line):
+    nonce = None
+    if line.startswith(b'D1 '):
+        prefix = re.fullmatch(rb'D1 ([0-9a-f]{32}) (.+)\r?\n', line)
+        if not prefix:
+            raise ValueError('invalid tagged observation')
+        nonce, line = prefix[1], prefix[2]
+    return nonce, validate(json.loads(line))
+
+
+def frames(reader):
+    for line in serial_lines(reader):
+        yield observation(line)
 
 
 def batches(reader):
@@ -85,7 +94,28 @@ def forward(path, server, token, once):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.connect(str(path))
         with connection.makefile('rb') as reader:
-            for nonce, sample in frames(reader):
+            pending_action = None
+            for line in serial_lines(reader):
+                if line.startswith(b'R1 '):
+                    match = re.fullmatch(rb'R1 ([0-9a-f]{32}) ([1-9][0-9]{0,18}) (contained|declined)\n', line)
+                    if not match or pending_action != (match[1], int(match[2])):
+                        continue
+                    url = server.rstrip('/') + f"/v1/incidents/{pending_action[1]}/outcome"
+                    body = json.dumps({'result': match[3].decode('ascii')}).encode()
+                    with client.open(Request(url, body, headers), timeout=10) as saved:
+                        if saved.status != 200:
+                            raise ValueError('analyst did not record local outcome')
+                    pending_action = None
+                    if once:
+                        break
+                    continue
+
+                # One serial worker sends its outcome before its next observation.
+                # A missing confirmation leaves the previous incident unresolved.
+                if once and submitted:
+                    break
+                nonce, sample = observation(line)
+                pending_action = None
                 body = json.dumps(sample).encode()
                 request = Request(server.rstrip('/')+'/v1/investigations', data=body, headers=headers)
                 if nonce is not None: request.add_header('Idempotency-Key',nonce.decode('ascii'))
@@ -95,22 +125,12 @@ def forward(path, server, token, once):
                 if nonce is not None:
                     connection.sendall(acknowledgment(nonce, receipt, sample))
                     if receipt['assessment'].get('automatic_action'):
-                        connection.settimeout(20)
-                        try:
-                            outcome = reader.readline(129)
-                        finally:
-                            connection.settimeout(None)
-                        match = re.fullmatch(rb'R1 ([0-9a-f]{32}) ([1-9][0-9]{0,18}) (contained|declined)\n',outcome)
-                        if not match or match[1] != nonce or int(match[2]) != receipt['id']:
-                            raise ValueError('missing correlated local containment outcome')
-                        body = json.dumps({'result':match[3].decode('ascii')}).encode()
-                        url = server.rstrip('/')+f"/v1/incidents/{receipt['id']}/outcome"
-                        with client.open(Request(url,body,headers),timeout=10) as saved:
-                            if saved.status != 200:
-                                raise ValueError('analyst did not record local outcome')
+                        pending_action = (nonce, receipt['id'])
+                        if once:
+                            connection.settimeout(65)
                 submitted += 1
                 print(json.dumps({'doctorai_incident_id': receipt['id']}), flush=True)
-                if once:
+                if once and pending_action is None:
                     break
     return submitted
 

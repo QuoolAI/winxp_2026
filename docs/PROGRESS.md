@@ -1,5 +1,9 @@
 # Development progress
 
+## DoctorAI release transport, 2026-12-02
+
+The combined standalone XP25 image booted and exchanged live observations with a dedicated TLS analyst. MP verified the native startup-policy action and exact Undo with a deterministic verdict. TCG verified program preferences, native sensing and shutdown. The live 1.5B model missed the controlled positive case. [DoctorAI engineering results](doctorai.md)
+
 ## Program trust preferences, 2026-11-30
 
 The native DoctorAI dashboard now lets a Windows user enroll and revoke individual programs. A changed local executable identity loses its match. A single-vCPU XP guest exercised this behavior, collected six workloads and shut down normally. [Preferences and measurements](doctorai.md)

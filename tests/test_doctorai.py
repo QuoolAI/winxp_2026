@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 import os
 import shutil
+import socket
 import ssl
 from pathlib import Path
 import subprocess
@@ -11,13 +12,14 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import MagicMock, patch
 from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 SERVER = Path(__file__).resolve().parents[1] / 'components/doctorai/server'
 sys.path.insert(0, str(SERVER))
 from doctor import DoctorServer, Handler, Model, POLICY_SIGNALS, SENSORS, Store, validate  # noqa: E402
-from doctor_relay import acknowledgment, batches, frames  # noqa: E402
+from doctor_relay import acknowledgment, batches, forward, frames  # noqa: E402
 
 
 def sample(signals=None):
@@ -89,6 +91,45 @@ class DoctorTests(unittest.TestCase):
         for invalid in (encoded, b'X' * 8192 + b'\n', b'{"commands":["test"]}\n'):
             with self.assertRaises(ValueError):
                 list(batches(BytesIO(invalid)))
+
+    def test_relay_continues_after_unconfirmed_action(self):
+        policy = dict(sample(), schema=2, policy_id='e' * 32)
+        requests = [(b'a' * 32, policy), (b'b' * 32, policy), (b'c' * 32, sample())]
+        wire = bytearray()
+        receipts = []
+        for number, (nonce, observation) in enumerate(requests, 1):
+            wire.extend(b'D1 ' + nonce + b' ' + json.dumps(observation).encode() + b'\n')
+            receipts.append({'id': number, 'assessment': {
+                'classification': 'malicious' if number < 3 else 'benign', 'model_status': 'responded',
+                'automatic_action': 'disable_enrolled_startup' if number < 3 else None}})
+            if number == 2:
+                # A late confirmation for incident 1 and a mismatched ID must be ignored.
+                wire.extend(b'R1 ' + requests[0][0] + b' 1 contained\n')
+                wire.extend(b'R1 ' + nonce + b' 1 contained\n')
+                wire.extend(b'R1 ' + nonce + b' 2 declined\n')
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
+            path = Path(tmp) / 'serial'
+            listener.bind(str(path))
+            listener.listen(1)
+            def guest():
+                with listener.accept()[0] as conn:
+                    conn.sendall(wire)
+                    conn.shutdown(socket.SHUT_WR)
+                    while conn.recv(1024):
+                        pass
+            worker = threading.Thread(target=guest, daemon=True)
+            worker.start()
+            client = MagicMock()
+            client.open.return_value.__enter__.return_value.status = 200
+            with patch('doctor_relay.build_opener', return_value=client), patch(
+                    'doctor_relay.submit', side_effect=receipts):
+                self.assertEqual(forward(path, 'http://127.0.0.1', 'fixture', False), 3)
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+            client.open.assert_called_once()
+            request = client.open.call_args.args[0]
+            self.assertTrue(request.full_url.endswith('/v1/incidents/2/outcome'))
+            self.assertEqual(json.loads(request.data), {'result': 'declined'})
 
     def test_model_and_guardrails(self):
         with HTTPServer(('127.0.0.1', 0), Fixture) as http:
