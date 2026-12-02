@@ -76,7 +76,19 @@ static const QuaArticle articles[] = {
     {"Supermium browser window",
      "Supermium displays web pages in XP25. This part of its window uses browser-drawn controls. Windows may expose a whole page region as one item. QuoolAI uses the window type for this article and leaves the page contents private.",
      "Use the address bar to open a site or switch between open pages with the tabs. The XP25 browser shortcut starts Supermium with a reduced Windows token.",
-     "If pages fail to load, check the XP25 network connection and browser gateway. QuoolAI's offline help remains available while the browser is disconnected."}
+     "If pages fail to load, check the XP25 network connection and browser gateway. QuoolAI's offline help remains available while the browser is disconnected."},
+    {"Performance Options",
+     "This Settings button opens Performance Options. Visual Effects controls animations, shadows and other desktop effects. The Advanced tab includes processor scheduling and virtual memory.",
+     "On a slower machine, consider reducing visual effects first. The paging file affects how much memory Windows can commit. Some changes require a restart.",
+     "For low virtual memory, check available disk space and the paging-file settings before reducing the file size."},
+    {"User Profiles",
+     "This Settings button opens the list of Windows user profiles. Profiles store settings and files associated with a Windows logon.",
+     "Available actions depend on permissions and whether the profile is in use. Deleting a profile can remove locally stored files and settings, so back them up first.",
+     "If you receive a temporary profile at logon, record the exact error and check the Application event log."},
+    {"Startup and Recovery",
+     "This Settings button opens options for the default operating system, boot-menu timeout and Windows' response to a system failure.",
+     "Automatically restart controls whether Windows restarts after a system failure. Debugging information controls what Windows can write to a crash dump when the required configuration is present.",
+     "If the machine restarts repeatedly, capture the stop code and check the selected crash-dump settings before changing the boot configuration."}
 };
 
 const QuaArticle *qua_article(QuaTopic topic)
@@ -100,6 +112,17 @@ QuaTopic qua_display_topic(int control, QuaRole role)
     if (control == 1808 && role == Q_SLIDER) return Q_RESOLUTION;
     if (control == 1807 && role == Q_COMBO) return Q_COLOR;
     return Q_DISPLAY;
+}
+
+QuaTopic qua_system_topic(int control, QuaRole role)
+{
+    if (role != Q_BUTTON) return Q_SYSTEM;
+    switch (control) {
+    case Q_SYSTEM_PERFORMANCE_BUTTON: return Q_SYSTEM_PERFORMANCE;
+    case Q_SYSTEM_PROFILES_BUTTON: return Q_SYSTEM_PROFILES;
+    case Q_SYSTEM_RECOVERY_BUTTON: return Q_SYSTEM_RECOVERY;
+    default: return Q_SYSTEM;
+    }
 }
 
 int qua_same_context(const QuaContext *a, const QuaContext *b)

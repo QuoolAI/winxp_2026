@@ -1,5 +1,9 @@
 # Development progress
 
+## System Properties Advanced, 2026-12-02
+
+QuoolAI distinguishes the three Settings buttons on the installed System Properties Advanced page. The host mapping tests and the UP KVM control-selection run passed. [System Properties reference and evidence](quoolai.md)
+
 ## QuoolAI release regression, 2026-11-30
 
 The installed QuoolAI executable passed the full normal desktop scenario on single-vCPU KVM, two-vCPU KVM and single-vCPU TCG. The observer also reads the selected Windows theme to confirm Classic and XP25 Aero. [Reproduction and coverage](quoolai.md)

@@ -440,6 +440,15 @@ BOOL qua_context(HWND root, HWND item, POINT point, QuaContext *context)
         context->topic = Q_DISK_CACHE;
     if (context->topic == Q_DISPLAY)
         context->topic = qua_display_topic((int)context->control, context->role);
+    if (context->topic == Q_SYSTEM && context->role == Q_BUTTON) {
+        HWND page = GetParent(item);
+        WCHAR klass[16];
+        if (page && GetClassNameW(page, klass, ARRAYSIZE(klass)) && !lstrcmpW(klass, L"#32770") &&
+            GetDlgItem(page, Q_SYSTEM_PERFORMANCE_BUTTON) &&
+            GetDlgItem(page, Q_SYSTEM_PROFILES_BUTTON) &&
+            GetDlgItem(page, Q_SYSTEM_RECOVERY_BUTTON))
+            context->topic = qua_system_topic((int)context->control, context->role);
+    }
     if (context->topic == Q_GENERAL && !strcmp(context->app, "explorer.exe")) {
         if (!strcmp(context->window_class, "CabinetWClass") || !strcmp(context->window_class, "ExploreWClass"))
             context->topic = Q_EXPLORER;

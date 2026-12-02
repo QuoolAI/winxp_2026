@@ -318,12 +318,15 @@ class QuoolLab:
     def live(self):
         self.expect('QUOOL_WATCH_READY')
         self.expect('QUOOL_MOCK_CONFIGURED')
-        self.open_help()
-        self.shot('live-index')
+        self.expect('QUOOL_ARTICLE title=Windows interface help')
         self.close_article()
         mark = len(self.serial())
-        self.command('control desk.cpl,,4', 'QUOOL_DISPLAY id=1808')
-        slider = self.coords(r'QUOOL_DISPLAY id=1808 class=msctls_trackbar32', mark)
+        display = 'QUOOL_DISPLAY id=1808'
+        if 'QUOOL_TEST_LAUNCH_KEYS' in self.serial():
+            self.prepare_test_child('ctrl-alt-f2', display)
+        else:
+            self.command('control desk.cpl,,4', display)
+        slider = self.coords(display + ' class=msctls_trackbar32', mark)
         self.pick(slider, r'QUOOL_ARTICLE title=Screen resolution \| source=Built-in reference')
         mark = len(self.serial())
         self.click(*self.coords('QUOOL_ASK', self.serial().rfind('QUOOL_ARTICLE title=Screen resolution')))
@@ -431,6 +434,20 @@ class QuoolLab:
         self.checks['list_item_without_activation']=True
         self.prepare_test_child('ctrl-alt-f10',r'QUOOL_ARTICLE_HIDDEN|QUOOL_TEST_POPUP_CLOSED')
 
+    def system_controls(self):
+        self.expect('QUOOL_WATCH_READY')
+        self.command('rundll32 shell32.dll,Control_RunDLL sysdm.cpl,,3', 'QUOOL_SYSDM_PERFORMANCE')
+        for key, title in (('PERFORMANCE', 'Performance Options'),
+                           ('PROFILES', 'User Profiles'), ('RECOVERY', 'Startup and Recovery')):
+            marker = 'QUOOL_SYSDM_' + key
+            point = self.coords(marker, len(self.serial()))
+            self.pick(point, 'QUOOL_ARTICLE title=' + title + r' \| source=Built-in reference')
+            self.shot('system-' + key.lower())
+            self.close_article()
+            # The original page must remain active. A Settings click would open its dialog.
+            self.expect(marker, len(self.serial()))
+        self.checks['system_advanced_settings_distinguished_without_opening_dialogs'] = True
+
     def browser_case(self):
         self.expect('QUOOL_WATCH_READY')
         self.shot('initial-desktop')
@@ -494,7 +511,7 @@ class QuoolLab:
         return self.checks
 
 
-def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, frame_cases=False, lock_only=False, controls=False, benchmark=False, browser=False):
+def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, frame_cases=False, lock_only=False, controls=False, benchmark=False, browser=False, system_controls=False):
     if not output.is_relative_to(ROOT / '.work') or not image.is_relative_to(ROOT / '.work'):
         raise ValueError('this lab requires a private .work candidate and run path')
     manifest = json.loads((image.parent / 'image.json').read_text())
@@ -511,7 +528,9 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         cmd = ['@echo off',r'copy /y D:\quool_probe.exe C:\xp25\quool_lab_probe.exe >nul']
         if not protection_only:
             cmd.append(r'D:\quool_probe.exe '+('--live-config' if model_port else '--mock-config'))
-        observer='--watch-lock' if lock_only else '--watch-controls' if controls or browser else '--watch'
+        if model_port:
+            cmd.append(r'start "" "%SystemRoot%\QuoolAI.exe"')
+        observer='--watch-lock' if lock_only else '--watch-controls' if controls or browser or system_controls else '--watch'
         cmd.append(r'start "" D:\quool_probe.exe '+observer)
         if not model_port and not protection_only:
             cmd.append(r'start "" D:\quool_probe.exe --mock')
@@ -545,7 +564,7 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
         inputs = {'command': command, 'image': str(image), 'image_sha256': manifest['disk_sha256'],
                   'iso_sha256': av.sha(iso), 'harness_sha256': av.sha(Path(__file__)),
                   'protection_only': protection_only, 'lock_only': lock_only, 'controls': controls,
-                  'frame_cases': frame_cases,'benchmark':benchmark,'browser':browser}
+                  'frame_cases': frame_cases,'benchmark':benchmark,'browser':browser,'system_controls':system_controls}
         (output / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
         subprocess.run(command, check=True)
         scale = 2 if accel == 'tcg' else 1
@@ -566,6 +585,8 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
                         raise RuntimeError('missing matched benchmark rows')
                     lab.checks['frame_timings']=[dict(state=state,**{k:int(v) for k,v in re.findall(
                         r'([a-z_]+)=(\d+)',row)}) for state,row in groups]
+                elif system_controls:
+                    lab.system_controls()
                 elif controls:
                     lab.controls()
                 elif frame_cases:
@@ -588,6 +609,17 @@ def run_lab(image, iso, output, cpus, accel, protection_only, model_port=None, f
                     if powered_off:
                         break
                     time.sleep(1)
+                if not powered_off and system_controls:
+                    lab.ui.key('esc', 'esc')
+                    lab.ui.run_cmd('shutdown.exe -s -t 0', 2)
+                    deadline = time.monotonic() + 90 * scale
+                    while time.monotonic() < deadline:
+                        qmp.call('query-status')
+                        powered_off = any(av.session.shutdown_event(output, event) for event in qmp.events)
+                        qmp.events.clear()
+                        if powered_off:
+                            break
+                        time.sleep(1)
                 if not powered_off:
                     pinball.power_off(lab.ui)
                 lab.checks['guest_shutdown'] = True
@@ -614,8 +646,9 @@ if __name__ == '__main__':
     p.add_argument('--frame-cases',action='store_true')
     p.add_argument('--lock-only', action='store_true')
     p.add_argument('--controls', action='store_true')
+    p.add_argument('--system-controls', action='store_true')
     p.add_argument('--benchmark', action='store_true')
     p.add_argument('--browser',action='store_true')
     args = p.parse_args()
     run_lab(args.image.resolve(), args.iso.resolve(), args.output.resolve(), args.cpus, args.accel,
-            args.protection_only, args.model_port, args.frame_cases, args.lock_only, args.controls,args.benchmark,args.browser)
+            args.protection_only, args.model_port, args.frame_cases, args.lock_only, args.controls,args.benchmark,args.browser,args.system_controls)

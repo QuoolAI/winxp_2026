@@ -268,7 +268,7 @@ static void watch(BOOL lock_test, BOOL controls_test)
     BOOL shown = FALSE, highlighted = FALSE, visible;
     DWORD last_display = 0, last_listener = 0, last_notepad = 0;
     DWORD last_lock = 0, last_file = 0;
-    DWORD last_menu=0,last_browser=0,last_wizard=0,last_fixture=0;
+    DWORD last_menu=0,last_browser=0,last_wizard=0,last_fixture=0,last_system=0;
     unsigned requests = 0, requested_theme = 0;
     DWORD last_shell = 0;
     HANDLE received = NULL;
@@ -372,16 +372,16 @@ static void watch(BOOL lock_test, BOOL controls_test)
         }
         foreground = GetForegroundWindow();
         visible = foreground && GetClassNameA(foreground, window_class, sizeof window_class);
-        if (visible && !strcmp(window_class,"#32770") && GetTickCount()-last_wizard>1500 &&
-            GetWindowTextA(foreground,title,sizeof title) && !strcmp(title,"Found New Hardware Wizard")) {
-            HWND cancel=GetDlgItem(foreground,IDCANCEL);
+        if (GetTickCount()-last_wizard>1500) {
+            HWND wizard=FindWindowW(L"#32770",L"Found New Hardware Wizard");
+            HWND cancel=wizard ? GetDlgItem(wizard,IDCANCEL) : NULL;
             char cls[16];
             if (cancel && IsWindowVisible(cancel) && IsWindowEnabled(cancel) &&
                 GetClassNameA(cancel,cls,sizeof cls) && !lstrcmpiA(cls,"Button")) {
-                PostMessageW(foreground,WM_COMMAND,MAKEWPARAM(IDCANCEL,BN_CLICKED),(LPARAM)cancel);
+                PostMessageW(wizard,WM_COMMAND,MAKEWPARAM(IDCANCEL,BN_CLICKED),(LPARAM)cancel);
                 emit("QUOOL_LAB_DISMISSED_HARDWARE_WIZARD\r\n");
-                last_wizard=GetTickCount();
             }
+            last_wizard=GetTickCount();
         }
         if (visible && !strcmp(window_class,"XP25.QuoolAI.TestFixture") && GetTickCount()-last_fixture>700) {
             BOOL secret=(GetWindowLongW(GetDlgItem(foreground,42),GWL_STYLE)&ES_PASSWORD)!=0;
@@ -425,6 +425,20 @@ static void watch(BOOL lock_test, BOOL controls_test)
             report_position(filename ? filename : GetDlgItem(foreground,edt1),"QUOOL_OPEN_FILENAME");
             report_position(GetDlgItem(foreground,cmb1),"QUOOL_OPEN_FILETYPE");
             last_file=GetTickCount();
+        }
+        if (controls_test && visible && !strcmp(window_class,"#32770") &&
+            GetTickCount()-last_system>=900 && GetWindowTextA(foreground,title,sizeof title) &&
+            !strcmp(title,"System Properties")) {
+            HWND page=NULL, performance;
+            while ((page=FindWindowExW(foreground,page,L"#32770",NULL))!=NULL) {
+                performance=GetDlgItem(page,110);
+                if (!performance || !IsWindowVisible(performance)) continue;
+                report_position(performance,"QUOOL_SYSDM_PERFORMANCE");
+                report_position(GetDlgItem(page,210),"QUOOL_SYSDM_PROFILES");
+                report_position(GetDlgItem(page,150),"QUOOL_SYSDM_RECOVERY");
+                break;
+            }
+            last_system=GetTickCount();
         }
         if (visible && !strcmp(window_class, "Notepad") &&
             (previous_foreground != foreground || GetTickCount() - last_notepad >= 900)) {

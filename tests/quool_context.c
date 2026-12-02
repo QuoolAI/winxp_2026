@@ -10,6 +10,11 @@ int main(void)
     assert(qua_display_topic(1808, Q_SLIDER) == Q_RESOLUTION);
     assert(qua_display_topic(1808, Q_EDIT) == Q_DISPLAY);
     assert(qua_display_topic(1807, Q_COMBO) == Q_COLOR);
+    assert(qua_system_topic(110, Q_BUTTON) == Q_SYSTEM_PERFORMANCE);
+    assert(qua_system_topic(210, Q_BUTTON) == Q_SYSTEM_PROFILES);
+    assert(qua_system_topic(150, Q_BUTTON) == Q_SYSTEM_RECOVERY);
+    assert(qua_system_topic(150, Q_RADIO) == Q_SYSTEM);
+    assert(qua_system_topic(999, Q_BUTTON) == Q_SYSTEM);
     context.topic = Q_RESOLUTION;
     context.role = Q_SLIDER;
     strcpy(context.app, "private-document.exe");

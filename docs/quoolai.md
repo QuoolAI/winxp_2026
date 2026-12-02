@@ -255,3 +255,21 @@ python3 vm/quoolai_lab.py --image .work/public-up-34/disk.qcow2 --iso .work/prob
 python3 vm/quoolai_lab.py --cpus 2 --image .work/public-mp-34/disk.qcow2 --iso .work/probe-38.iso --output .work/repeat-quool-release-mp
 python3 vm/quoolai_lab.py --accel tcg --image .work/public-up-34/disk.qcow2 --iso .work/probe-38.iso --output .work/repeat-quool-release-tcg
 ```
+
+## System Properties Advanced, 2026-12-02
+
+System Properties Advanced displays three Settings buttons. QuoolAI checks the recognized system dialog and the three sibling resource IDs before assigning individual articles. The control IDs come from the Advanced page in `shell/cpls/system/sysdm.rc` and `resource.h` in the preserved reference tree. Selecting a button uses its numeric identity. The assistant does not read a user's profile list or crash dumps.
+
+| Resource ID | Offline article |
+| --- | --- |
+| 110 | Performance Options |
+| 210 | User Profiles |
+| 150 | Startup and Recovery |
+
+The UP KVM guest in `.work/sysdm-up-45` selected all three buttons on the installed property page. Each correct built-in article opened and the original Advanced page stayed open after each selection. The guest shut down normally and the test disk passed its structural check. `sysdm-up-43` retained a QMP timeout from the earlier attempt. Two cross-builds reproduced the released QuoolAI executable with SHA-256 `ef50e9e8b45626391dde8f9bfa1c7c6178f515df862416b8f3166914f73b466e`. The frozen staged image SHA-256 is `9347e7f6ad2b3eef49ac6b2f8bc7d0af96947642c5a994dcbbc568c9ee714104`.
+
+```sh
+cc -Wall -Wextra -Werror -o .work/https/sysdm-context-43 tests/quool_context.c components/quoolai/context.c
+.work/https/sysdm-context-43
+python3 vm/quoolai_lab.py --system-controls --image .work/sysdm-image-43/disk.qcow2 --iso .work/sysdm-probe-45.iso --output .work/repeat-system-controls
+```

@@ -1,5 +1,9 @@
 # Compatibility matrix
 
+## System Properties Advanced, 2026-12-02
+
+The UP KVM guest selected Performance, User Profiles, and Startup and Recovery in the installed System Properties dialog. Each click showed the corresponding article, preserved the original page and left its Settings dialog closed. [Guest observations](quoolai.md)
+
 ## QuoolAI release regression, 2026-11-30
 
 The tested Explorer Help command, Display Properties, Notepad, legacy context button, fourth caption button, developer control and popup paths passed on UP KVM, MP KVM and TCG in revision 34. Each guest reached normal shutdown. The Supermium custom frame still uses keyboard selection. Coverage for arbitrary application-defined captions and help handlers remains open. [Test results](quoolai.md)

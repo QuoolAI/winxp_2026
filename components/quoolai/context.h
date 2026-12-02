@@ -13,8 +13,16 @@ typedef enum {
 typedef enum {
     Q_GENERAL, Q_DISPLAY, Q_RESOLUTION, Q_COLOR, Q_SYSTEM, Q_NETWORK,
     Q_FIREWALL, Q_DEVICES, Q_SERVICES, Q_ACCOUNTS, Q_FOLDERS, Q_EXPLORER,
-    Q_TASKBAR, Q_POWER, Q_ADMIN, Q_MERLIN, Q_DISK_CACHE, Q_FILE_NAME, Q_FILE_TYPE, Q_SAVE, Q_OPEN, Q_WRAP, Q_SUPERMIUM, Q_TOPIC_COUNT
+    Q_TASKBAR, Q_POWER, Q_ADMIN, Q_MERLIN, Q_DISK_CACHE, Q_FILE_NAME, Q_FILE_TYPE, Q_SAVE, Q_OPEN, Q_WRAP, Q_SUPERMIUM,
+    Q_SYSTEM_PERFORMANCE, Q_SYSTEM_PROFILES, Q_SYSTEM_RECOVERY, Q_TOPIC_COUNT
 } QuaTopic;
+
+/* System Properties Advanced resource IDs from sysdm.cpl. */
+enum QuaSystemControl {
+    Q_SYSTEM_PERFORMANCE_BUTTON = 110,
+    Q_SYSTEM_RECOVERY_BUTTON = 150,
+    Q_SYSTEM_PROFILES_BUTTON = 210
+};
 
 typedef struct {
     QuaTopic topic;
@@ -31,6 +39,7 @@ typedef struct {
 const char *qua_role_name(QuaRole role);
 const QuaArticle *qua_article(QuaTopic topic);
 QuaTopic qua_display_topic(int control, QuaRole role);
+QuaTopic qua_system_topic(int control, QuaRole role);
 int qua_same_context(const QuaContext *a, const QuaContext *b);
 int qua_prompt(const QuaContext *context, unsigned mode, char *out, unsigned capacity);
 
