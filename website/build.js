@@ -14,6 +14,8 @@ const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta nam
 fs.writeFileSync(path.join(output,'index.html'),html);
 fs.copyFileSync(path.join(__dirname,'public/style.css'),path.join(output,'style.css'));
 fs.copyFileSync(path.join(__dirname,'public/favicon.svg'),path.join(output,'favicon.svg'));
+fs.rmSync(path.join(output,'images'),{recursive:true,force:true});
+fs.cpSync(path.join(__dirname,'public/images'),path.join(output,'images'),{recursive:true});
 fs.writeFileSync(path.join(output,'robots.txt'),`User-agent: *\nAllow: /\n${origin?'Sitemap: '+origin+'/sitemap.xml\n':''}`);
 if(origin) fs.writeFileSync(path.join(output,'sitemap.xml'),`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/</loc></url></urlset>\n`);
 fs.writeFileSync(path.join(output,'llms.txt'),`# Windows XP 25 Anniversary Edition\n\nXP25 is an independent native Windows XP modernization engineering project. The website describes guest-tested previews and their limits.\n\n${sections.map(s=>`- ${s.label}: ${origin||''}/#${s.id} — ${s.intro}`).join('\n')}\n`);
