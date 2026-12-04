@@ -1,5 +1,14 @@
 # Development progress
 
+## Virt-manager assistant update, 2026-12-04
+
+The running XP25-Winlogon-Fix VM was stopped gracefully after its previous active disk was frozen by a live libvirt disk snapshot. The prior active layer passed qemu-img check and its SHA-256 is b8a0385eacf9eb0aa5ee2ceef3b1a76e5abf4db8d7a1c47dc4db2ffa5face757. Two downloads of the final stopped continuation layer compared byte for byte. Its retained user-readable copy has SHA-256 e21f8e47b9081d4c266530493c34aa088a4631a532d23b29c7740ae3bd4a5e87. The previous libvirt XML, active disk and backing chain remain under the private quool-doctor-20261204 evidence directory.
+
+The frozen stopped state was used as the parent for independently checked QuoolAI and DoctorAI layers. Explorer's Help resource was changed by the pinned, resource-verified QuoolAI installer. The prior MerlinAI applet was archived and the replacement verified by readback. The VM boots a separate writable layer over these candidates. Its original network, hardware and user state are retained through the backing chain. The guest reached the logon dialog and XP25 desktop. QuoolAI showed its offline help, DoctorAI showed local monitoring, and the XP25 Security Center opened the original MerlinAI Health and Updates interface. Screenshots and commands are kept locally with the XML and image manifests.
+
+DoctorAI reported no matching COM2 analyst receipt and unknown AI connectivity. This VM has no configured DoctorAI analyst connection. The independently tested model results and containment limits remain unchanged. MerlinAI still displays its previous image revision and builder baseline, so the manual assistant update needs baseline reconciliation before treating future builder updates as verified on this new state. The previous-baseline rehearsal guest stalled at logon and was stopped with its partial evidence retained. This VM check did not rerun the full KVM/TCG compatibility matrix or verify a configured QuoolAI provider.
+
+
 ## Current checkpoint
 
 2026-11-28, MEA XP25 desktop refresh.
